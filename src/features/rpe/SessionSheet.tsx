@@ -1,6 +1,6 @@
 import { surnameFirst } from '@/db/types';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Printer, Share2, Trash } from 'lucide-react';
+import { Check, ChevronRight, Printer, Share2, Timer, Trash } from 'lucide-react';
 import { Sheet } from '@/components/ui/Sheet';
 import { Button } from '@/components/ui/Button';
 import { Field } from '@/components/ui/misc';
@@ -21,6 +21,7 @@ import { useActiveTeam } from '@/db/hooks';
 import { useCloud } from '@/cloud/client';
 import { deleteSurvey, publishSurvey } from '@/cloud/surveys';
 import { SurveyPanel } from './SurveyPanel';
+import { MinutesSheet } from './MinutesSheet';
 import { SessionPrint, type SessionPrintData } from './SessionPrint';
 
 export const rpeColor = (v: number | null | undefined) => (v == null ? undefined : intColor(v / 10));
@@ -61,7 +62,7 @@ function RpePicker({ player, entry, session, onPick, onClose }: { player: Player
         <Field label={`Minuti per questo atleta (seduta: ${session.minutes}′)`} className="!mb-0">
           <input className="input" inputMode="numeric" placeholder={`${session.minutes}`} value={minutes} onChange={(e) => setMinutes(e.target.value.replace(/\D/g, '').slice(0, 3))} />
         </Field>
-        <Button variant="danger" className="h-12" onClick={() => onPick(null, null)}>
+        <Button variant="danger" className="h-12" onClick={() => onPick(null, mins)}>
           Nessuna risposta
         </Button>
       </div>
@@ -88,6 +89,7 @@ export function SessionSheet({ session, players, entries, readOnly, onClose }: {
   const [draft, setDraft] = useState<TrainingSession | null>(session);
   const [picking, setPicking] = useState<Player | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [minutesOpen, setMinutesOpen] = useState(false);
   const [printing, setPrinting] = useState<(SessionPrintData & { at: number }) | null>(null);
   const team = useActiveTeam();
   const logged = useCloud((x) => !!x.session);
@@ -222,6 +224,21 @@ export function SessionSheet({ session, players, entries, readOnly, onClose }: {
           </div>
         )}
         <fieldset disabled={readOnly} className="min-w-0">
+          {!readOnly && s.id != null && s.type === 'partita' && (
+            <button type="button" onClick={() => (haptic.tap(), setMinutesOpen(true))} className="mb-4 flex min-h-[52px] w-full items-center gap-3 rounded-2xl bg-surface px-3 text-left active:bg-white/[.04]">
+              <Timer size={20} className="shrink-0 text-accent-light" />
+              <span className="min-w-0 flex-1">
+                <b className="block text-[15px]">Minuti giocati</b>
+                <span className="block text-[12px] text-ink-muted">
+                  {(() => {
+                    const n = players.filter((p) => mine.get(p.id!)?.minutes != null).length;
+                    return n ? `${n}/${players.length} inseriti · TL = RPE × minuti del singolo` : `Per ora ${s.minutes}′ per tutti · inserisci quelli di ciascuno`;
+                  })()}
+                </span>
+              </span>
+              <ChevronRight size={18} className="text-ink-faint" />
+            </button>
+          )}
           {!readOnly && s.id != null && <SurveyPanel session={s} players={players} missing={players.length - answered.length} />}
           <div className="overflow-hidden rounded-2xl bg-surface">
             {players.map((p) => {
@@ -233,12 +250,14 @@ export function SessionSheet({ session, players, entries, readOnly, onClose }: {
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[15px] font-semibold">{surnameFirst(p.name)}</span>
-                    {e?.rpe != null && (
+                    {e?.rpe != null ? (
                       <span className="block truncate text-[12px] text-ink-muted">
                         {RPE_SCALE.find((x) => x.value === e.rpe)?.label ?? ''}
                         {e.minutes != null ? ` · ${e.minutes}′` : ''}
                         {e.source === 'atleta' ? ' · dal link' : ''}
                       </span>
+                    ) : (
+                      e?.minutes != null && <span className="block truncate text-[12px] text-ink-muted">{e.minutes}′ giocati · RPE da inserire</span>
                     )}
                   </span>
                   <span className={cx('w-10 text-center font-display text-[24px] font-extrabold tabular', e?.rpe == null && 'text-ink-faint')} style={e?.rpe != null ? { color: rpeColor(e.rpe) } : undefined}>
@@ -250,6 +269,7 @@ export function SessionSheet({ session, players, entries, readOnly, onClose }: {
           </div>
         </fieldset>
       </Sheet>
+      {!readOnly && s.id != null && <MinutesSheet session={s} players={players} entries={mine} open={minutesOpen} onClose={() => setMinutesOpen(false)} />}
       {printing && <SessionPrint key={printing.at} data={printing} onDone={() => setPrinting(null)} />}
       {!readOnly && <RpePicker player={picking} entry={picking ? mine.get(picking.id!) : undefined} session={s} onPick={pick} onClose={() => setPicking(null)} />}
     </>
