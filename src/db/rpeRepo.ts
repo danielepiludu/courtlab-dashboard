@@ -34,6 +34,27 @@ export async function setRpe(session: TrainingSession, playerId: number, rpe: nu
 }
 
 /**
+ * Minuti giocati da un atleta in una seduta (es. partita), con o senza RPE.
+ * L'RPE e la sua fonte restano invariati: se arriva dopo dal link, i minuti si conservano.
+ * null = torna alla durata della seduta.
+ */
+export async function setMinutes(session: TrainingSession, playerId: number, minutes: number | null) {
+  const existing = await db.rpe.where('[sessionId+playerId]').equals([session.id!, playerId]).first();
+  if (!existing) {
+    if (minutes == null) return;
+    await db.rpe.put({ teamId: session.teamId, sessionId: session.id!, playerId, rpe: null, minutes, source: 'staff', updatedAt: now() });
+    return;
+  }
+  if (existing.minutes === minutes) return;
+  // solo minuti, senza RPE: togliendo i minuti non resta nulla
+  if (minutes == null && existing.rpe == null && existing.source === 'staff' && existing.minutes != null) {
+    await db.rpe.delete(existing.id!);
+    return;
+  }
+  await db.rpe.put({ ...existing, minutes, updatedAt: now() });
+}
+
+/**
  * Converte sedute + RPE nel formato del motore di carico.
  * Come nel foglio, ogni atleta della rosa compare in ogni seduta (vuoto se non ha risposto).
  */

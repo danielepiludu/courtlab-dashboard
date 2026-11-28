@@ -141,7 +141,9 @@ export async function pullResponses(sessions: TrainingSession[]): Promise<number
     if (!s) continue;
     const rpe = Number(r.rpe);
     const local = await db.rpe.where('[sessionId+playerId]').equals([s.id!, r.player_id]).first();
-    if (local && local.source !== 'atleta') continue;
+    // lo staff ha la precedenza, tranne quando ha inserito solo i minuti (senza RPE)
+    const minutesOnly = local && local.rpe == null && local.minutes != null;
+    if (local && local.source !== 'atleta' && !minutesOnly) continue;
     if (local?.rpe === rpe) continue;
     await setRpe(s, r.player_id, rpe, local?.minutes ?? null, 'atleta');
     changed++;
