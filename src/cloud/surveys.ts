@@ -1,6 +1,6 @@
 import { db } from '@/db/db';
 import { setRpe } from '@/db/rpeRepo';
-import { BUILTIN_LOGO, SESSION_TYPE_LABEL, compareSurname, type Player, type Team, type TrainingSession } from '@/db/types';
+import { BUILTIN_LOGO, SESSION_TYPE_LABEL, compareSurname, type Player, type SessionType, type Team, type TrainingSession } from '@/db/types';
 import { loadImageUrl } from '@/lib/image';
 import { rest } from './client';
 
@@ -39,8 +39,9 @@ export function newToken(len = 10): string {
 }
 
 /** Link da mandare agli atleti. */
-export function surveyUrl(token: string): string {
-  return `${location.origin}${import.meta.env.BASE_URL}rpe/#${token}`;
+/** Link per gli atleti; per le partite …/rpe/partita/ così l'anteprima nelle chat dice "RPE Partita". */
+export function surveyUrl(token: string, type: SessionType = 'basket'): string {
+  return `${location.origin}${import.meta.env.BASE_URL}rpe/${type === 'partita' ? 'partita/' : ''}#${token}`;
 }
 
 async function smallLogo(team: Team): Promise<string | null> {
