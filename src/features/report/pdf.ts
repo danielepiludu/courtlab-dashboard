@@ -164,12 +164,11 @@ export async function buildReportPdf(input: PdfInput): Promise<JsPDF> {
   const cols = [
     { k: '#', w: 10, a: 'center' as const },
     { k: 'Giocatore', w: 50, a: 'left' as const },
-    { k: 'Ruolo', w: 13, a: 'center' as const },
     { k: 'Minuti', w: 17, a: 'center' as const },
     { k: 'Ingr.', w: 13, a: 'center' as const },
     { k: 'INT medio', w: 22, a: 'center' as const },
     { k: 'INT picco', w: 22, a: 'center' as const },
-    { k: 'Andamento INT', w: 43, a: 'center' as const },
+    { k: 'Andamento INT', w: 56, a: 'center' as const },
   ];
   const rowH = 9;
   const header = () => {
@@ -243,25 +242,21 @@ export async function buildReportPdf(input: PdfInput): Promise<JsPDF> {
       doc.text('T', cx + cols[1].w - 3, mid, { align: 'right' });
     }
     cx += cols[1].w;
-    doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.5);
-    doc.setTextColor(...muted);
-    doc.text(p.role, cx + cols[2].w / 2, mid, { align: 'center' });
-    cx += cols[2].w;
     doc.setTextColor(...ink);
     doc.setFont('helvetica', 'bold');
-    doc.text(mmss(p.playedMs), cx + cols[3].w / 2, mid, { align: 'center' });
-    cx += cols[3].w;
+    doc.text(mmss(p.playedMs), cx + cols[2].w / 2, mid, { align: 'center' });
+    cx += cols[2].w;
     doc.setFont('helvetica', 'normal');
-    doc.text(String(p.entries), cx + cols[4].w / 2, mid, { align: 'center' });
+    doc.text(String(p.entries), cx + cols[3].w / 2, mid, { align: 'center' });
+    cx += cols[3].w;
+    intCell(p.intAvg, cx, cols[4].w);
     cx += cols[4].w;
-    intCell(p.intAvg, cx, cols[5].w);
+    intCell(p.intPeak, cx, cols[5].w);
     cx += cols[5].w;
-    intCell(p.intPeak, cx, cols[6].w);
-    cx += cols[6].w;
     // mini-grafico
     const gx = cx + 2;
-    const gw = cols[7].w - 4;
+    const gw = cols[6].w - 4;
     const gy = y + 1.2;
     const gh = rowH - 2.4;
     doc.setFillColor(238, 240, 244);
