@@ -62,7 +62,6 @@ function PlayerRow({ p, photo, durationMs, marks, spans }: { p: PlayerSummary; p
         <div className="min-w-0">
           <b className="block truncate text-[15px] leading-tight">{surnameFirst(p.name)}</b>
           <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-bold text-ink-muted">
-            <span className="rounded bg-accent/15 px-1.5 text-accent-light">{p.role}</span>
             {p.starter && <span className="rounded bg-white/10 px-1.5">Titolare</span>}
             {p.playedMs === 0 && <span className="rounded bg-white/5 px-1.5 text-ink-faint">Non entrato</span>}
           </div>
@@ -191,7 +190,7 @@ export function ReportScreen() {
             <Button size="icon" aria-label="Condividi PDF" disabled={!summary || busy} onClick={() => doExport('share')} icon={<Share2 size={20} />} />
           )}
           <Button variant="primary" size="sm" disabled={!summary || busy} icon={<FileDown size={18} />} onClick={() => doExport('download')}>
-            Esporta PDF
+            <span className="hidden sm:inline">Esporta</span> PDF
           </Button>
         </div>
       </header>
