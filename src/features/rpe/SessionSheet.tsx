@@ -21,7 +21,8 @@ import { useActiveTeam } from '@/db/hooks';
 import { useCloud } from '@/cloud/client';
 import { deleteSurvey, publishSurvey } from '@/cloud/surveys';
 import { SurveyPanel } from './SurveyPanel';
-import { MinutesSheet } from './MinutesSheet';
+import { MinutesSheet, applyReportMinutes, findMonitoredGame } from './MinutesSheet';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { SessionPrint, type SessionPrintData } from './SessionPrint';
 
 export const rpeColor = (v: number | null | undefined) => (v == null ? undefined : intColor(v / 10));
@@ -98,6 +99,22 @@ export function SessionSheet({ session, players, entries, readOnly, onClose }: {
     if (session) setDraft(session);
   }, [session]);
   const mine = useMemo(() => new Map(entries.filter((e) => e.sessionId === session?.id).map((e) => [e.playerId, e])), [entries, session?.id]);
+
+  // partita: se è stata monitorata in Courtlab, i minuti si prendono in automatico dal resoconto
+  const cur = draft ?? session;
+  const isMatch = cur?.type === 'partita';
+  const monitored = useLiveQuery(async () => (cur?.id != null && isMatch ? findMonitoredGame(cur) : null), [cur?.id, cur?.teamId, cur?.date, isMatch]);
+  useEffect(() => {
+    if (readOnly || !cur?.id || !isMatch || !monitored) return;
+    let off = false;
+    void applyReportMinutes(cur, players, monitored.report, true).then((n) => {
+      if (n && !off) toast(`Minuti di ${n} atleti presi dal resoconto (${monitored.game.home ? 'vs' : '@'} ${monitored.game.opponent})`, 'success', 3500);
+    });
+    return () => {
+      off = true;
+    };
+  }, [monitored, cur?.id, isMatch, readOnly]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!draft && !session) return null;
   const s = draft ?? session!;
   const answered = players.filter((p) => mine.get(p.id!)?.rpe != null);
@@ -232,6 +249,7 @@ export function SessionSheet({ session, players, entries, readOnly, onClose }: {
                 <span className="block text-[12px] text-ink-muted">
                   {(() => {
                     const n = players.filter((p) => mine.get(p.id!)?.minutes != null).length;
+                    if (monitored) return `Dal resoconto (${monitored.game.home ? 'vs' : '@'} ${monitored.game.opponent}) · ${n}/${players.length}`;
                     return n ? `${n}/${players.length} inseriti · TL = RPE × minuti del singolo` : `Per ora ${s.minutes}′ per tutti · inserisci quelli di ciascuno`;
                   })()}
                 </span>
@@ -269,7 +287,7 @@ export function SessionSheet({ session, players, entries, readOnly, onClose }: {
           </div>
         </fieldset>
       </Sheet>
-      {!readOnly && s.id != null && <MinutesSheet session={s} players={players} entries={mine} open={minutesOpen} onClose={() => setMinutesOpen(false)} />}
+      {!readOnly && s.id != null && <MinutesSheet session={s} players={players} entries={mine} monitored={monitored} open={minutesOpen} onClose={() => setMinutesOpen(false)} />}
       {printing && <SessionPrint key={printing.at} data={printing} onDone={() => setPrinting(null)} />}
       {!readOnly && <RpePicker player={picking} entry={picking ? mine.get(picking.id!) : undefined} session={s} onPick={pick} onClose={() => setPicking(null)} />}
     </>

@@ -1,17 +1,51 @@
 import { useEffect, useRef, useState } from 'react';
-import { useLiveQuery } from 'dexie-react-hooks';
 import { Timer } from 'lucide-react';
 import { Sheet } from '@/components/ui/Sheet';
 import { Button } from '@/components/ui/Button';
 import { db } from '@/db/db';
 import { setMinutes } from '@/db/rpeRepo';
-import { surnameFirst, type Player, type RpeEntry, type TrainingSession } from '@/db/types';
+import { surnameFirst, type Game, type GameReport, type Player, type RpeEntry, type TrainingSession } from '@/db/types';
 import { entryTL } from '@/engine/load';
 import { fmtLong } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { cx } from '@/lib/cx';
 import { confirmDialog, toast } from '@/store/feedback';
 import { rpeColor } from './SessionSheet';
+
+export type Monitored = { game: Game; report: GameReport };
+
+/** Partita monitorata in Courtlab nello stesso giorno della seduta (resoconto con i minuti esatti). */
+export async function findMonitoredGame(session: Pick<TrainingSession, 'teamId' | 'date'>): Promise<Monitored | null> {
+  const games = await db.games.where('teamId').equals(session.teamId).filter((g) => g.date === session.date && g.status === 'finished').toArray();
+  for (const g of games) {
+    const report = await db.reports.get(g.id!);
+    if (report) return { game: g, report };
+  }
+  return null;
+}
+
+/** Minuti giocati (arrotondati) di un atleta nel resoconto; undefined se non era convocato. */
+export const reportMinutes = (report: GameReport, playerId: number): number | undefined => {
+  const p = report.live.players[playerId];
+  return p ? Math.round((p.playedMs ?? 0) / 60_000) : undefined;
+};
+
+/**
+ * Copia i minuti dal resoconto nella seduta. Con `onlyMissing` non tocca i minuti già inseriti
+ * (es. corretti a mano). Restituisce quanti atleti sono stati aggiornati.
+ */
+export async function applyReportMinutes(session: TrainingSession, players: Player[], report: GameReport, onlyMissing: boolean): Promise<number> {
+  let n = 0;
+  for (const p of players) {
+    const m = reportMinutes(report, p.id!);
+    if (m == null) continue;
+    const cur = await db.rpe.where('[sessionId+playerId]').equals([session.id!, p.id!]).first();
+    if (cur?.minutes === m || (onlyMissing && cur?.minutes != null)) continue;
+    await setMinutes(session, p.id!, m);
+    n++;
+  }
+  return n;
+}
 
 const parseMin = (t: string) => (t.trim() === '' ? null : Math.min(300, Math.max(0, Math.round(Number(t)))));
 
@@ -59,31 +93,26 @@ function MinInput({ value, placeholder, onCommit, onNext, inputRef, label }: { v
  * Minuti giocati da ogni atleta in una partita (o seduta): il TL diventa RPE × minuti del singolo.
  * Se la partita è stata monitorata in Courtlab, i minuti si possono prendere dal resoconto.
  */
-export function MinutesSheet({ session, players, entries, open, onClose }: { session: TrainingSession; players: Player[]; entries: Map<number, RpeEntry>; open: boolean; onClose: () => void }) {
+export function MinutesSheet({ session, players, entries, monitored, open, onClose }: { session: TrainingSession; players: Player[]; entries: Map<number, RpeEntry>; monitored: Monitored | null | undefined; open: boolean; onClose: () => void }) {
   const refs = useRef<(HTMLInputElement | null)[]>([]);
-  // partita monitorata nello stesso giorno (resoconto con i minuti esatti)
-  const monitored = useLiveQuery(async () => {
-    if (!open) return null;
-    const games = await db.games.where('teamId').equals(session.teamId).filter((g) => g.date === session.date && g.status === 'finished').toArray();
-    for (const g of games) {
-      const report = await db.reports.get(g.id!);
-      if (report) return { game: g, report };
-    }
-    return null;
-  }, [open, session.teamId, session.date]);
+  // atleti con minuti diversi dal resoconto (corretti a mano)
+  const edited = monitored
+    ? players.filter((p) => {
+        const m = reportMinutes(monitored.report, p.id!);
+        const cur = entries.get(p.id!)?.minutes;
+        return m != null && cur != null && cur !== m;
+      }).length
+    : 0;
 
   const fromReport = async () => {
     if (!monitored) return;
-    const live = monitored.report.live;
-    const ids = players.filter((p) => live.players[p.id!]);
-    const already = ids.filter((p) => entries.get(p.id!)?.minutes != null).length;
-    if (already) {
-      const ok = await confirmDialog({ title: 'Sostituire i minuti?', message: `I minuti già inseriti per ${already} atleti verranno sostituiti con quelli della partita monitorata.`, confirmLabel: 'Sostituisci' });
+    if (edited) {
+      const ok = await confirmDialog({ title: 'Ripristinare i minuti?', message: `${edited === 1 ? '1 atleta ha i minuti corretti' : `${edited} atleti hanno i minuti corretti`} a mano: verranno sostituiti con quelli del resoconto.`, confirmLabel: 'Ripristina' });
       if (!ok) return;
     }
-    for (const p of ids) await setMinutes(session, p.id!, Math.round((live.players[p.id!].playedMs ?? 0) / 60_000));
+    const n = await applyReportMinutes(session, players, monitored.report, false);
     haptic.confirm();
-    toast(`Minuti di ${ids.length} atleti dalla partita monitorata`, 'success');
+    toast(n ? `Minuti di ${n} atleti ripresi dal resoconto` : 'I minuti sono già quelli del resoconto', 'success');
   };
 
   const filled = players.filter((p) => entries.get(p.id!)?.minutes != null).length;
@@ -111,9 +140,9 @@ export function MinutesSheet({ session, players, entries, open, onClose }: { ses
         <button type="button" onClick={() => void fromReport()} className="mb-3 flex w-full items-center gap-3 rounded-2xl bg-accent/10 px-3 py-3 text-left ring-1 ring-accent/40 active:scale-[0.99]">
           <Timer size={20} className="shrink-0 text-accent-light" />
           <span className="min-w-0 flex-1">
-            <b className="block text-[15px]">Usa i minuti della partita monitorata</b>
+            <b className="block text-[15px]">Minuti dal resoconto</b>
             <span className="block truncate text-[13px] text-ink-muted">
-              {monitored.game.home ? 'vs' : '@'} {monitored.game.opponent} · minuti esatti dal resoconto
+              {monitored.game.home ? 'vs' : '@'} {monitored.game.opponent} · {edited ? `${edited} ${edited === 1 ? 'corretto' : 'corretti'} a mano · tocca per ripristinare` : 'presi in automatico'}
             </span>
           </span>
         </button>
