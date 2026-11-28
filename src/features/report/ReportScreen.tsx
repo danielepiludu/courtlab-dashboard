@@ -1,5 +1,5 @@
 import { surnameFirst } from '@/db/types';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Clock3, FileDown, MapPin, Plane, Repeat, Share2, Timer, Trash, TrendingUp, X } from 'lucide-react';
@@ -23,7 +23,8 @@ import { IntBar, intColor } from '@/features/live/PlayerCards';
 import { IntSparkline, type PeriodSpan } from './IntSparkline';
 import { askDeleteGame } from './deleteGame';
 import { summarize, type PlayerSummary } from './reportModel';
-import { exportReportPdf, logoForPdf } from './pdf';
+import { logoForPdf, reportPdfFile } from './pdf';
+import { deliverFile } from '@/lib/deliver';
 
 type SortKey = 'minutes' | 'peak' | 'avg' | 'number';
 const OUTCOME = { W: 'Vittoria', L: 'Sconfitta', D: 'Pareggio' } as const;
@@ -109,6 +110,28 @@ export function ReportScreen() {
   }, [gameId]);
 
   const summary = useMemo(() => (data?.report ? summarize(data.report) : null), [data?.report]);
+
+  // PDF preparato in anticipo, così «Condividi» parte subito al tocco
+  const [pdf, setPdf] = useState<{ blob: Blob; name: string } | null>(null);
+  useEffect(() => {
+    setPdf(null);
+    const game = data?.game;
+    const team = data?.team;
+    if (!summary || !game || !team) return;
+    let off = false;
+    const t = setTimeout(async () => {
+      try {
+        const file = await reportPdfFile({ summary, team, game, logo: await logoForPdf(teamLogoSrc(team)) });
+        if (!off) setPdf(file);
+      } catch (e) {
+        console.error('PDF del resoconto non preparato', e);
+      }
+    }, 500);
+    return () => {
+      off = true;
+      clearTimeout(t);
+    };
+  }, [summary, data?.game, data?.team]);
   const players = useMemo(() => {
     if (!summary) return [];
     const list = [...summary.players];
@@ -126,11 +149,14 @@ export function ReportScreen() {
     setBusy(true);
     haptic.select();
     try {
-      const logo = await logoForPdf(teamLogoSrc(team));
-      const r = await exportReportPdf({ summary, team, game, logo }, mode);
-      toast(r === 'shared' ? 'PDF condiviso' : 'PDF salvato nei download', 'success');
+      // il PDF già pronto si condivide subito, nel tocco stesso (su iPhone è necessario)
+      const file = pdf ?? (await reportPdfFile({ summary, team, game, logo: await logoForPdf(teamLogoSrc(team)) }));
+      const r = await deliverFile(file.blob, file.name, mode);
+      if (r !== 'cancelled') toast(r === 'shared' ? 'PDF condiviso' : 'PDF salvato nei download', 'success');
     } catch (e) {
-      if ((e as Error)?.name !== 'AbortError') toast('Esportazione PDF non riuscita', 'error');
+      console.error(e);
+      const why = (e as Error)?.message?.slice(0, 80);
+      toast(`Esportazione PDF non riuscita${why ? ` (${why})` : ''}`, 'error', 6000);
     } finally {
       setBusy(false);
     }
