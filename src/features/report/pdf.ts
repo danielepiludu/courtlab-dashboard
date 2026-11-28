@@ -12,6 +12,7 @@ import { fmtLong } from '@/lib/dates';
 import { mmss } from '@/features/live/liveModel';
 import { APP } from '@/config';
 import type { PlayerSummary, ReportSummary } from './reportModel';
+import { deliverFile, type DeliverResult } from '@/lib/deliver';
 
 export interface PdfInput {
   summary: ReportSummary;
@@ -364,17 +365,14 @@ export async function logoForPdf(src: string | undefined): Promise<string | null
   }
 }
 
-/** Esporta: condivide il file se il dispositivo lo permette (WhatsApp, Drive…), altrimenti lo scarica. */
-export async function exportReportPdf(input: PdfInput, mode: 'download' | 'share' = 'download'): Promise<'shared' | 'downloaded'> {
+/** PDF pronto da inviare o salvare. */
+export async function reportPdfFile(input: PdfInput): Promise<{ blob: Blob; name: string }> {
   const doc = await buildReportPdf(input);
-  const name = pdfFileName(input);
-  if (mode === 'share') {
-    const file = new File([doc.output('blob')], name, { type: 'application/pdf' });
-    if (navigator.canShare?.({ files: [file] })) {
-      await navigator.share({ files: [file], title: name });
-      return 'shared';
-    }
-  }
-  doc.save(name);
-  return 'downloaded';
+  return { blob: doc.output('blob'), name: pdfFileName(input) };
+}
+
+/** Esporta: condivide il file se il dispositivo lo permette (WhatsApp, Drive…), altrimenti lo scarica. */
+export async function exportReportPdf(input: PdfInput, mode: 'download' | 'share' = 'download'): Promise<DeliverResult> {
+  const { blob, name } = await reportPdfFile(input);
+  return deliverFile(blob, name, mode);
 }

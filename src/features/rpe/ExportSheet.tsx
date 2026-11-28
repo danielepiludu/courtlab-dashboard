@@ -81,7 +81,7 @@ export function ExportSheet({
       }
       const r = await deliverFile(blob, name, mode);
       haptic.confirm();
-      toast(r === 'shared' ? 'File pronto da condividere' : `${kind === 'pdf' ? 'PDF' : 'Excel'} salvato nei download`, 'success');
+      if (r !== 'cancelled') toast(r === 'shared' ? 'File condiviso' : `${kind === 'pdf' ? 'PDF' : 'Excel'} salvato nei download`, 'success');
     } catch (e) {
       console.error(e);
       toast('Esportazione non riuscita', 'error');

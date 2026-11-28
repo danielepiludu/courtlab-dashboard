@@ -276,7 +276,7 @@ function ExportBar({ players, sessions, measures }: { players: Player[]; session
       const blob = await buildMeasuresXlsx({ team, players, sessions, measures }, { bg, fg: contrast('#ffffff', bg) >= contrast('#111111', bg) ? '#FFFFFF' : '#111111' });
       const r = await deliverFile(blob, measuresXlsxFileName(team), mode);
       haptic.confirm();
-      toast(r === 'shared' ? 'Scegli Drive per salvarlo nella cartella condivisa' : 'Excel salvato nei download', 'success');
+      if (r !== 'cancelled') toast(r === 'shared' ? 'Excel condiviso' : 'Excel salvato nei download', 'success');
     } catch (e) {
       console.error(e);
       toast('Esportazione non riuscita', 'error');
