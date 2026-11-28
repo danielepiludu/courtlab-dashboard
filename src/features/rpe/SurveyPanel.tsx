@@ -21,7 +21,8 @@ export function SurveyPanel({ session, players, missing = 0 }: { session: Traini
   const [busy, setBusy] = useState(false);
   const [login, setLogin] = useState(false);
   const token = session.surveyToken;
-  const url = token ? surveyUrl(token) : '';
+  const url = token ? surveyUrl(token, session.type) : '';
+  const isMatch = session.type === 'partita';
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -39,16 +40,16 @@ export function SurveyPanel({ session, players, missing = 0 }: { session: Traini
       if (!team) return;
       const t = await publishSurvey(session, team, players);
       haptic.confirm();
-      await share(surveyUrl(t));
+      await share(surveyUrl(t, session.type));
     });
 
   // messaggi brevi: il link dice già tutto il resto
-  const message = () => '🏀 RPE, rispondi qui:';
+  const message = () => (isMatch ? '🏀 RPE Partita, rispondi qui:' : '🏀 RPE, rispondi qui:');
 
   const share = async (link = url) => {
     if (navigator.share) {
       try {
-        await navigator.share({ title: 'RPE allenamento', text: message(), url: link });
+        await navigator.share({ title: isMatch ? 'RPE Partita' : 'RPE allenamento', text: message(), url: link });
         return;
       } catch (e) {
         if ((e as DOMException)?.name === 'AbortError') return;
@@ -88,7 +89,7 @@ export function SurveyPanel({ session, players, missing = 0 }: { session: Traini
         return;
       }
       const names = left.map((p) => shortSurname(p, players)).join(', ');
-      const text = `⏰ RPE, ${left.length === 1 ? 'manca' : 'mancano'}: ${names}`;
+      const text = `⏰ RPE${isMatch ? ' Partita' : ''}, ${left.length === 1 ? 'manca' : 'mancano'}: ${names}`;
       haptic.select();
       if (navigator.share) {
         try {

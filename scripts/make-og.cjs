@@ -1,5 +1,5 @@
 /**
- * Genera public/og-rpe.jpg (1200×630, JPEG leggero: WhatsApp scarta le immagini pesanti): l'anteprima del link RPE nelle chat (WhatsApp, Telegram…).
+ * Genera public/og-rpe.jpg e public/og-rpe-partita.jpg (1200×630, JPEG leggero: WhatsApp scarta le immagini pesanti): l'anteprima del link RPE nelle chat (WhatsApp, Telegram…).
  * Uso: node scripts/make-og.cjs   (richiede Playwright)
  */
 const fs = require('fs');
@@ -22,7 +22,7 @@ const color = (x) => {
 };
 const chips = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((v) => `<span style="color:${color(v / 10)}">${v}</span>`).join('');
 
-const html = `<!doctype html><html><head><style>
+const html = (title) => `<!doctype html><html><head><style>
 @font-face{font-family:BC;font-weight:800;src:url(${font('barlow-condensed', 'barlow-condensed-latin-800-normal.woff2')})}
 @font-face{font-family:BC;font-weight:700;src:url(${font('barlow-condensed', 'barlow-condensed-latin-700-normal.woff2')})}
 @font-face{font-family:B;font-weight:500;src:url(${font('barlow', 'barlow-latin-500-normal.woff2')})}
@@ -39,15 +39,17 @@ p{margin:22px 0 0;font:500 34px/1.3 B;color:#C9D2E3}
 .scale span{width:58px;height:58px;display:grid;place-items:center;border-radius:14px;background:rgba(255,255,255,.07)}
 </style></head><body><div class="c">
 <div class="logo"><img src="${icon}"></div>
-<div><div class="brand">Courtlab <span style="letter-spacing:2px;font-size:22px;text-transform:none;opacity:.75">· powered by Daniele Piludu</span></div><h1>RPE allenamento</h1><p>Scegli il tuo nome e indica la fatica.<br>Bastano 10 secondi.</p><div class="scale">${chips}</div></div>
+<div><div class="brand">Courtlab <span style="letter-spacing:2px;font-size:22px;text-transform:none;opacity:.75">· powered by Daniele Piludu</span></div><h1>${title}</h1><p>Scegli il tuo nome e indica la fatica.<br>Bastano 10 secondi.</p><div class="scale">${chips}</div></div>
 </div></body></html>`;
 
 (async () => {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1200, height: 630 }, deviceScaleFactor: 1 });
-  await page.setContent(html);
-  await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: path.join(ROOT, 'public/og-rpe.jpg'), type: 'jpeg', quality: 84 });
+  for (const [file, title] of [['og-rpe.jpg', 'RPE allenamento'], ['og-rpe-partita.jpg', 'RPE Partita']]) {
+    await page.setContent(html(title));
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: path.join(ROOT, 'public', file), type: 'jpeg', quality: 84 });
+    console.log(`Creato public/${file}`);
+  }
   await browser.close();
-  console.log('Creato public/og-rpe.jpg');
 })();

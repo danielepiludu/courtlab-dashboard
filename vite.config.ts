@@ -18,6 +18,8 @@ export default defineConfig({
       input: {
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
         rpe: fileURLToPath(new URL('./rpe/index.html', import.meta.url)),
+        // stessa pagina, con l'anteprima "RPE Partita" nelle chat
+        rpePartita: fileURLToPath(new URL('./rpe/partita/index.html', import.meta.url)),
       },
     },
   },

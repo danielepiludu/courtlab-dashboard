@@ -60,7 +60,7 @@ export default function AthletePage({ token }: { token: string }) {
       const survey = await rpc<PublicSurvey | null>('get_survey', { p_token: token });
       if (!survey) throw new CloudError('Link non valido o scaduto: chiedi allo staff un nuovo link.');
       if (survey.team_primary && survey.team_secondary) applyVars(themeVars(survey.team_primary, survey.team_secondary));
-      document.title = `RPE · ${survey.team_name}`;
+      document.title = `${/partita/i.test(survey.session_label) ? 'RPE Partita' : 'RPE'} · ${survey.team_name}`;
       const memo = remembered(survey.team_name);
       const known = survey.roster.find((r) => r.id === memo);
       if (known) setMe((cur) => cur ?? known);
