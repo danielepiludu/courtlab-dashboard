@@ -19,17 +19,21 @@ const CORS = {
 
 // ---------- utilità ----------
 const enc = new TextEncoder();
+/** byte su ArrayBuffer (richiesto da WebCrypto e fetch con il controllo dei tipi di Deno, vecchie e nuove versioni) */
+const newBytes = (n: number) => new Uint8Array(new ArrayBuffer(n));
+type Bytes = ReturnType<typeof newBytes>;
+const utf8 = (s: string): Bytes => new Uint8Array(enc.encode(s));
 export function b64url(bytes: Uint8Array): string {
   let s = '';
   for (const b of bytes) s += String.fromCharCode(b);
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
-export function fromB64url(s: string): Uint8Array {
+export function fromB64url(s: string): Bytes {
   const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4));
   return Uint8Array.from(b, (c) => c.charCodeAt(0));
 }
-function concat(...parts: Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+function concat(...parts: Uint8Array[]): Bytes {
+  const out = newBytes(parts.reduce((n, p) => n + p.length, 0));
   let o = 0;
   for (const p of parts) {
     out.set(p, o);
@@ -37,7 +41,7 @@ function concat(...parts: Uint8Array[]): Uint8Array {
   }
   return out;
 }
-async function hkdf(salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, bytes: number): Promise<Uint8Array> {
+async function hkdf(salt: Bytes, ikm: Bytes, info: Bytes, bytes: number): Promise<Bytes> {
   const key = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
   return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, key, bytes * 8));
 }
@@ -61,23 +65,23 @@ export async function vapidAuthorization(endpoint: string, keys: VapidKeys, subj
   const header = b64url(enc.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
   const claims = b64url(enc.encode(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(now / 1000) + 12 * 3600, sub: subject })));
   const key = await crypto.subtle.importKey('jwk', { ...keys.privateJwk, ext: true }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
-  const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, enc.encode(`${header}.${claims}`)));
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, utf8(`${header}.${claims}`)));
   return `vapid t=${header}.${claims}.${b64url(sig)}, k=${keys.publicKey}`;
 }
 
 /** Cifratura del messaggio per il dispositivo (RFC 8291, un solo record aes128gcm). */
-export async function encryptPayload(payload: string, p256dh: string, auth: string, salt = crypto.getRandomValues(new Uint8Array(16))): Promise<Uint8Array> {
+export async function encryptPayload(payload: string, p256dh: string, auth: string, salt: Bytes = crypto.getRandomValues(newBytes(16))): Promise<Bytes> {
   const uaPublic = fromB64url(p256dh);
   const authSecret = fromB64url(auth);
   const local = (await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])) as CryptoKeyPair;
   const asPublic = new Uint8Array(await crypto.subtle.exportKey('raw', local.publicKey));
   const uaKey = await crypto.subtle.importKey('raw', uaPublic, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
   const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey } as EcdhKeyDeriveParams, local.privateKey, 256));
-  const ikm = await hkdf(authSecret, shared, concat(enc.encode('WebPush: info\0'), uaPublic, asPublic), 32);
-  const cek = await hkdf(salt, ikm, enc.encode('Content-Encoding: aes128gcm\0'), 16);
-  const nonce = await hkdf(salt, ikm, enc.encode('Content-Encoding: nonce\0'), 12);
+  const ikm = await hkdf(authSecret, shared, concat(utf8('WebPush: info\0'), uaPublic, asPublic), 32);
+  const cek = await hkdf(salt, ikm, utf8('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = await hkdf(salt, ikm, utf8('Content-Encoding: nonce\0'), 12);
   const aes = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
-  const plain = concat(enc.encode(payload), new Uint8Array([2])); // 2 = ultimo record
+  const plain = concat(utf8(payload), new Uint8Array([2])); // 2 = ultimo record
   const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, aes, plain));
   const rs = new Uint8Array([0, 0, 16, 0]); // 4096
   return concat(salt, rs, new Uint8Array([asPublic.length]), asPublic, cipher);

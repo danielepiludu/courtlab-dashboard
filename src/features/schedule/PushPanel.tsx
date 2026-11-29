@@ -4,7 +4,7 @@ import { Sheet } from '@/components/ui/Sheet';
 import { Button } from '@/components/ui/Button';
 import { CLOUD } from '@/cloud/config';
 import { useCloud } from '@/cloud/client';
-import { currentSubscription, disablePush, enablePush, needsInstall, pushStatus, pushSupported, serverKey, testPush, PUSH_FUNCTION, type PushStatus } from '@/cloud/push';
+import { currentSubscription, disablePush, fnUrl, enablePush, needsInstall, pushStatus, pushSupported, serverKey, testPush, PUSH_FUNCTION, type PushStatus } from '@/cloud/push';
 import { haptic } from '@/lib/haptics';
 import { cx } from '@/lib/cx';
 import { toast } from '@/store/feedback';
@@ -212,12 +212,15 @@ export function PushSetupGuide({ open, onClose }: { open: boolean; onClose: () =
           <CopyButton text={functionCode} label="Copia il codice" />
         </div>
         <p className="mt-2">
-          Premi <b className="text-ink">Deploy function</b>.
+          In basso scrivi il nome <b className="font-mono text-ink">{PUSH_FUNCTION}</b> e premi <b className="text-ink">Deploy function</b>. Se c'era già una funzione con un altro nome, eliminala.
+        </p>
+        <p className="mt-2">
+          Per controllare, apri <Link href={fnUrl()}>questo indirizzo</Link>. Se tutto è a posto vedi una riga che inizia con <span className="font-mono text-ink">{'{"publicKey"'}</span>. Se compare «not found», il nome non è esatto o il deploy non è riuscito.
         </p>
       </Step>
       <Step n={3} title='Disattiva "Verify JWT"'>
         <p>
-          Nella funzione appena creata apri <b className="text-ink">Details</b> (o Settings), disattiva <b className="text-ink">Verify JWT</b> (o «Enforce JWT verification») e salva. Serve perché la chiama il database: la funzione controlla da sé chi la chiama.
+          Nella funzione appena creata apri <b className="text-ink">Details</b> (o Settings), disattiva <b className="text-ink">Verify JWT</b> (o «Enforce JWT verification») e salva. Serve perché la chiama il database: la funzione controlla da sé chi la chiama. Se resta attivo, l'indirizzo del controllo qui sopra risponde «Invalid JWT» o «Missing authorization header».
         </p>
       </Step>
       <Step n={4} title="Attiva il telefono">
