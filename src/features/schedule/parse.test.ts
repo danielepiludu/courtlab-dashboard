@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_RULES, buildGrid, overlaps, parseCell, planWeek, weekKey, type PdfExtract, type PdfText } from './parse';
-import { eventsToIcs } from './scheduleRepo';
+import { eventsToIcs, icsPartEvents } from './scheduleRepo';
 import type { ScheduleEvent } from '@/db/types';
 
 // Orario di fantasia con la stessa impaginazione della griglia della società (A4 orizzontale, coordinate PDF)
@@ -111,7 +111,7 @@ describe('calendario del telefono (.ics)', () => {
   const both = [ev({}), ev({ kind: 'palestra', rpe: false, start: '15:30', end: '17:00', detail: 'GR1, GR2' })];
   const ics = eventsToIcs(both);
   const events = (s: string) => s.split('BEGIN:VEVENT').slice(1);
-  it('allenamenti con orario locale e un evento "Manda RPE" a fine allenamento con avviso', () => {
+  it('tutto insieme: sedute, tecnici e "Manda RPE" a fine allenamento', () => {
     expect(events(ics)).toHaveLength(3);
     expect(ics).toContain('DTSTART:20261201T181500');
     expect(ics).toContain('SUMMARY:U17 ECC · Allenamento');
@@ -121,17 +121,32 @@ describe('calendario del telefono (.ics)', () => {
     expect(rpe).toContain('DTSTART:20261201T200000');
     expect(rpe).toContain('DTEND:20261201T201000');
     expect(rpe).toContain('TRIGGER:PT0M');
-    expect(ics.match(/BEGIN:VALARM/g)).toHaveLength(1);
     expect(ics).not.toContain('RELATED=END');
   });
-  it('solo promemoria: niente allenamenti (già nel calendario)', () => {
-    const only = eventsToIcs(both, { onlyReminders: true });
+  it('le mie sedute: avviso 30 minuti prima', () => {
+    const mine = eventsToIcs(icsPartEvents(both, 'mine'), ['mine']);
+    expect(events(mine)).toHaveLength(1);
+    expect(mine).toContain('SUMMARY:U17 ECC · Palestra');
+    expect(mine).toContain('TRIGGER:-PT30M');
+    expect(mine.match(/BEGIN:VALARM/g)).toHaveLength(1);
+  });
+  it('tecnici: in agenda senza avviso', () => {
+    const tech = eventsToIcs(icsPartEvents(both, 'tech'), ['tech']);
+    expect(events(tech)).toHaveLength(1);
+    expect(tech).toContain('SUMMARY:U17 ECC · Allenamento');
+    expect(tech).not.toContain('VALARM');
+    expect(tech).not.toContain('Manda RPE');
+  });
+  it('solo "Manda RPE": niente allenamenti', () => {
+    const only = eventsToIcs(icsPartEvents(both, 'rpe'), ['rpe']);
     expect(events(only)).toHaveLength(1);
     expect(only).toContain('SUMMARY:Manda RPE · U17 ECC');
+    expect(only).toContain('TRIGGER:PT0M');
     expect(only).not.toContain('U17 ECC · Allenamento');
+    expect(only).not.toContain('Palestra');
   });
   it('allenamento che finisce a mezzanotte: il promemoria non passa al giorno dopo', () => {
-    const late = eventsToIcs([ev({ start: '22:30', end: '23:55' })], { onlyReminders: true });
+    const late = eventsToIcs([ev({ start: '22:30', end: '23:55' })], ['rpe']);
     expect(late).toContain('DTSTART:20261201T235500');
     expect(late).toContain('DTEND:20261201T235500');
   });
