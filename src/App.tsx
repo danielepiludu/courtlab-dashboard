@@ -20,6 +20,8 @@ import { toast } from '@/store/feedback';
 import { SPLASH_MIN_MS } from '@/config';
 import { initSync } from '@/cloud/sync';
 import { useReminderAlarm } from '@/features/schedule/useReminderAlarm';
+import { useRpeEventLink } from '@/features/schedule/useRpeEventLink';
+import { refreshPushSubscription } from '@/cloud/push';
 
 /** Avvio: apre il database, importa eventuali dati legacy e ripristina la squadra attiva. */
 function useBoot() {
@@ -55,6 +57,9 @@ function useBoot() {
 /** Avvisi di fine allenamento (dopo l'avvio, con il database pronto). */
 function ReminderAlarm() {
   useReminderAlarm();
+  // tocco sulla notifica "Manda l'RPE" e iscrizione alle notifiche sempre aggiornata
+  useRpeEventLink();
+  useEffect(() => void refreshPushSubscription(), []);
   return null;
 }
 

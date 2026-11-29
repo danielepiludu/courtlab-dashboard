@@ -5,12 +5,12 @@ import { toast } from '@/store/feedback';
 import { nextReminder, reminderAt } from './scheduleRepo';
 
 /** Notifica di sistema (se permessa): funziona con l'app aperta o in background. */
-async function notify(title: string, body: string) {
+async function notify(title: string, body: string, tag: string, url: string) {
   try {
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
     const reg = await navigator.serviceWorker?.getRegistration();
-    if (reg) await reg.showNotification(title, { body, tag: `rpe-${title}`, icon: `${import.meta.env.BASE_URL}icons/icon-192.png` });
-    else new Notification(title, { body });
+    if (reg) await reg.showNotification(title, { body, tag, icon: `${import.meta.env.BASE_URL}icons/icon-192.png`, data: { url } });
+    else new Notification(title, { body, tag });
   } catch {
     /* non disponibile */
   }
@@ -37,7 +37,12 @@ export function useReminderAlarm() {
     const t = setTimeout(() => {
       haptic.alarm();
       toast(`Fine allenamento ${next.group}: manda l'RPE`, 'info', 8000);
-      void notify(`Manda l'RPE · ${next.group}`, `Allenamento finito alle ${next.end}${next.venue ? ` (${next.venue})` : ''}. Apri Courtlab e tocca "Manda".`);
+      void notify(
+        `Manda l'RPE · ${next.group}`,
+        `Allenamento finito alle ${next.end}${next.venue ? ` (${next.venue})` : ''}. Tocca per creare la seduta e mandare il link.`,
+        `rpe-${next.id}`, // stesso tag della notifica dal server: non si doppia
+        new URL(`?rpeEvent=${next.id}`, `${location.origin}${import.meta.env.BASE_URL}`).href,
+      );
       setTick((n) => n + 1);
     }, Math.max(0, ms) + 1000);
     return () => clearTimeout(t);

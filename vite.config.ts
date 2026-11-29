@@ -55,6 +55,8 @@ export default defineConfig({
         // la pagina del link atleti non deve mai essere sostituita dall'app dello staff
         navigateFallbackDenylist: [/\/rpe(\/.*)?$/],
         cleanupOutdatedCaches: true,
+        // notifiche "Manda l'RPE" (public/push-sw.js)
+        importScripts: ['push-sw.js'],
       },
     }),
   ],
