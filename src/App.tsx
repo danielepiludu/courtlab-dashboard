@@ -13,6 +13,7 @@ import { ReportScreen } from '@/features/report/ReportScreen';
 import { ThemeController } from '@/theme/ThemeController';
 import { db, requestPersistentStorage } from '@/db/db';
 import { ensureTeam, importLegacyOnce } from '@/db/repo';
+import { migrateMatchDuration } from '@/db/rpeRepo';
 import { useUI } from '@/store/ui';
 import { useLive } from '@/store/live';
 import { toast } from '@/store/feedback';
@@ -29,6 +30,8 @@ function useBoot() {
         await db.open();
         const n = await importLegacyOnce();
         if (n) toast(`Importati ${n} elementi dalla versione precedente`, 'success', 3500);
+        const m = await migrateMatchDuration().catch(() => 0);
+        if (m) toast(`Durata delle partite impostata a 120′ (${m} ${m === 1 ? 'seduta' : 'sedute'})`, 'info', 4000);
         const ui = useUI.getState();
         // Partita in corso (es. app chiusa per sbaglio): si riprende da dove era
         const live = await useLive.getState().load();
