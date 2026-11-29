@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/Button';
 import { Field } from '@/components/ui/misc';
 import { Segmented } from '@/components/ui/Chip';
 import type { Player, RpeEntry, TrainingSession } from '@/db/types';
-import { SESSION_TYPES, SESSION_TYPE_LABEL } from '@/db/types';
+import { SESSION_TYPES, SESSION_TYPE_LABEL, tlMinutes } from '@/db/types';
 import { deleteSession, saveSession, setRpe, toLoadEntries } from '@/db/rpeRepo';
 import { db } from '@/db/db';
 import { deliverFile } from '@/lib/deliver';
@@ -60,7 +60,7 @@ function RpePicker({ player, entry, session, onPick, onClose }: { player: Player
         })}
       </div>
       <div className="mt-4 grid grid-cols-[1fr_auto] items-end gap-3">
-        <Field label={`Minuti per questo atleta (seduta: ${session.minutes}′)`} className="!mb-0">
+        <Field label={session.type === 'partita' ? 'Minuti giocati (informativi)' : `Minuti per questo atleta (seduta: ${session.minutes}′)`} className="!mb-0">
           <input className="input" inputMode="numeric" placeholder={`${session.minutes}`} value={minutes} onChange={(e) => setMinutes(e.target.value.replace(/\D/g, '').slice(0, 3))} />
         </Field>
         <Button variant="danger" className="h-12" onClick={() => onPick(null, mins)}>
@@ -118,7 +118,7 @@ export function SessionSheet({ session, players, entries, readOnly, onClose }: {
   if (!draft && !session) return null;
   const s = draft ?? session!;
   const answered = players.filter((p) => mine.get(p.id!)?.rpe != null);
-  const tls = answered.map((p) => entryTL({ rpe: mine.get(p.id!)!.rpe, minutes: mine.get(p.id!)!.minutes ?? s.minutes }) ?? 0);
+  const tls = answered.map((p) => entryTL({ rpe: mine.get(p.id!)!.rpe, minutes: tlMinutes(s, mine.get(p.id!)) }) ?? 0);
   const avgRpe = answered.length ? answered.reduce((a, p) => a + (mine.get(p.id!)!.rpe ?? 0), 0) / answered.length : null;
   const avgTl = tls.length ? tls.reduce((a, b) => a + b, 0) / tls.length : null;
 
@@ -218,10 +218,15 @@ export function SessionSheet({ session, players, entries, readOnly, onClose }: {
             <Field label="Data">
               <input type="date" className="input" value={s.date} onChange={(e) => void update({ date: e.target.value })} />
             </Field>
-            <Field label="Durata (minuti)">
+            <Field label={s.type === 'partita' ? 'Durata seduta (min)' : 'Durata (minuti)'}>
               <input className="input" inputMode="numeric" value={s.minutes || ''} onChange={(e) => void update({ minutes: Number(e.target.value.replace(/\D/g, '').slice(0, 3)) })} />
             </Field>
           </div>
+          {s.type === 'partita' && (
+            <p className="-mt-2 mb-3 px-1 text-[12px] leading-snug text-ink-faint">
+              Durata dal riscaldamento alla fine della partita (es. 110′). Carico = RPE × durata: l'RPE di ognuno tiene già conto di quanto ha giocato.
+            </p>
+          )}
           <p className="-mt-1 mb-4 px-1 text-[14px] text-ink-muted">
             <b className="text-ink">
               {answered.length}/{players.length}
@@ -250,7 +255,7 @@ export function SessionSheet({ session, players, entries, readOnly, onClose }: {
                   {(() => {
                     const n = players.filter((p) => mine.get(p.id!)?.minutes != null).length;
                     if (monitored) return `Dal resoconto (${monitored.game.home ? 'vs' : '@'} ${monitored.game.opponent}) · ${n}/${players.length}`;
-                    return n ? `${n}/${players.length} inseriti · TL = RPE × minuti del singolo` : `Per ora ${s.minutes}′ per tutti · inserisci quelli di ciascuno`;
+                    return n ? `${n}/${players.length} inseriti · informativi` : 'Informativi: inseriscili per ogni giocatore';
                   })()}
                 </span>
               </span>

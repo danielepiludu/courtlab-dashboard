@@ -80,7 +80,7 @@ export async function buildLoadPdf(input: LoadPdfInput): Promise<JsPDF> {
   const accent = rgb(accentHex);
   const onPrimary: RGB = contrast('#ffffff', primaryHex) >= contrast('#111111', primaryHex) ? [255, 255, 255] : [17, 17, 17];
   const light = mix(primary, [255, 255, 255], 0.92);
-  const period = `dal ${dmy(r.from)} al ${dmy(r.to)} · media mobile ${r.windowDays} giorni`;
+  const period = `dal ${dmy(r.from)} al ${dmy(r.to)} · media mobile ${r.windowDays} giorni${r.includeMatches ? '' : ' · solo allenamenti'}`;
 
   const text = (s: string, x: number, y: number, o: { size?: number; bold?: boolean; color?: RGB; align?: 'left' | 'right' | 'center' } = {}) => {
     doc.setFont('helvetica', o.bold ? 'bold' : 'normal');

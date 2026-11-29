@@ -4,7 +4,7 @@
  */
 import { acwrZone, athleteSeries, entryTL, teamSeries, type AthleteDay, type TeamDay } from '@/engine/load';
 import { toLoadEntries } from '@/db/rpeRepo';
-import { compareSurname, type Game, type GameReport, type Player, type RpeEntry, type Team, type TrainingSession } from '@/db/types';
+import { compareSurname, tlMinutes, type Game, type GameReport, type Player, type RpeEntry, type Team, type TrainingSession } from '@/db/types';
 import { summarize } from '@/features/report/reportModel';
 
 export interface MatchLoad {
@@ -46,6 +46,7 @@ export interface LoadReport {
   from: string;
   to: string;
   windowDays: number;
+  includeMatches: boolean;
   sessions: TrainingSession[];
   matchSessions: number;
   teamDays: (TeamDay & { type: TrainingSession['type'] | 'misto' })[];
@@ -69,6 +70,8 @@ export interface LoadReportInput {
   from: string;
   to: string;
   windowDays: number;
+  /** false = solo allenamenti (le sedute di tipo Partita restano fuori dal calcolo) */
+  includeMatches?: boolean;
 }
 
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
@@ -76,7 +79,8 @@ const inRange = (d: string, from: string, to: string) => d >= from && d <= to;
 
 export function buildLoadReport(i: LoadReportInput): LoadReport {
   const players = [...i.players].sort(compareSurname);
-  const all = [...i.sessions].sort((a, b) => a.date.localeCompare(b.date));
+  const includeMatches = i.includeMatches ?? true;
+  const all = [...i.sessions].filter((s) => includeMatches || s.type !== 'partita').sort((a, b) => a.date.localeCompare(b.date));
   const sessions = all.filter((s) => inRange(s.date, i.from, i.to));
   const sessionIds = new Set(sessions.map((s) => s.id));
   const load = toLoadEntries(all, i.entries, players);
@@ -94,7 +98,10 @@ export function buildLoadReport(i: LoadReportInput): LoadReport {
 
   const athletes: AthleteLoad[] = players.map((p) => {
     const mine = i.entries.filter((e) => e.playerId === p.id && sessionIds.has(e.sessionId) && e.rpe != null);
-    const tls = mine.map((e) => entryTL({ rpe: e.rpe, minutes: e.minutes ?? sessions.find((s) => s.id === e.sessionId)?.minutes ?? null }) ?? 0);
+    const tls = mine.map((e) => {
+      const s = sessions.find((x) => x.id === e.sessionId);
+      return entryTL({ rpe: e.rpe, minutes: s ? tlMinutes(s, e) : null }) ?? 0;
+    });
     const series = athleteSeries(load, p.id!, i.windowDays).filter((d) => inRange(d.date, i.from, i.to));
     const matches: MatchLoad[] = summaries.flatMap(({ g, s }) => {
       const ps = s.players.find((x) => x.id === p.id);
@@ -114,7 +121,7 @@ export function buildLoadReport(i: LoadReportInput): LoadReport {
       series,
       rows: sessions.map((s) => {
         const e = i.entries.find((x) => x.sessionId === s.id && x.playerId === p.id);
-        const minutes = e?.minutes ?? s.minutes;
+        const minutes = tlMinutes(s, e);
         return { date: s.date, type: s.type, rpe: e?.rpe ?? null, minutes, tl: entryTL({ rpe: e?.rpe ?? null, minutes }) };
       }),
       matches,
@@ -140,6 +147,7 @@ export function buildLoadReport(i: LoadReportInput): LoadReport {
     from: i.from,
     to: i.to,
     windowDays: i.windowDays,
+    includeMatches,
     sessions,
     matchSessions: sessions.filter((s) => s.type === 'partita').length,
     teamDays,

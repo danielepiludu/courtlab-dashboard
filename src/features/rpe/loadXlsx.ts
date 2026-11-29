@@ -37,7 +37,7 @@ export function buildLoadSheets(r: LoadReport, colors: { bg: string; fg: string 
   const H = (labels: string[]) => head(labels, colors.bg, colors.fg);
   const title = (t: string): Cell[] => [{ value: t, fontWeight: 'bold', fontSize: 14 }];
   const sub = (t: string): Cell[] => [{ value: t, textColor: '#6E7684' }];
-  const period = `Dal ${r.from.split('-').reverse().join('/')} al ${r.to.split('-').reverse().join('/')} · media mobile ${r.windowDays} giorni`;
+  const period = `Dal ${r.from.split('-').reverse().join('/')} al ${r.to.split('-').reverse().join('/')} · media mobile ${r.windowDays} giorni${r.includeMatches ? '' : ' · solo allenamenti'}`;
   const withGames = r.liveGames > 0;
 
   // 1. Riepilogo

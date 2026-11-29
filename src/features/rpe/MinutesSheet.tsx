@@ -4,7 +4,7 @@ import { Sheet } from '@/components/ui/Sheet';
 import { Button } from '@/components/ui/Button';
 import { db } from '@/db/db';
 import { setMinutes } from '@/db/rpeRepo';
-import { surnameFirst, type Game, type GameReport, type Player, type RpeEntry, type TrainingSession } from '@/db/types';
+import { surnameFirst, tlMinutes, type Game, type GameReport, type Player, type RpeEntry, type TrainingSession } from '@/db/types';
 import { entryTL } from '@/engine/load';
 import { fmtLong } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -150,7 +150,7 @@ export function MinutesSheet({ session, players, entries, monitored, open, onClo
       <div className="overflow-hidden rounded-2xl bg-surface">
         {players.map((p, i) => {
           const e = entries.get(p.id!);
-          const tl = entryTL({ rpe: e?.rpe ?? null, minutes: e?.minutes ?? session.minutes });
+          const tl = entryTL({ rpe: e?.rpe ?? null, minutes: tlMinutes(session, e) });
           return (
             <div key={p.id} className="flex min-h-[60px] items-center gap-3 border-t border-white/[.05] px-3 py-1.5 first:border-t-0">
               <span className="min-w-0 flex-1">
@@ -178,7 +178,7 @@ export function MinutesSheet({ session, players, entries, monitored, open, onClo
         })}
       </div>
       <p className={cx('mt-2 px-1 text-[12px] text-ink-faint')}>
-        Vuoto = durata della seduta ({session.minutes}′). TL = RPE × minuti giocati dal singolo: l'analisi del carico usa questi minuti. Gli atleti possono votare dal link anche dopo: i minuti restano.
+        I minuti giocati sono un dato informativo, da leggere accanto all'RPE. Il carico della partita è RPE × durata della seduta ({session.minutes}′, dal riscaldamento alla fine): l'RPE dell'atleta tiene già conto di quanto ha giocato. Gli atleti possono votare dal link anche dopo: i minuti restano.
       </p>
     </Sheet>
   );

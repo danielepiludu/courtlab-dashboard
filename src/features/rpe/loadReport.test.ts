@@ -92,3 +92,35 @@ describe('partite monitorate nel report', () => {
     expect(outside.athletes[0].matches).toEqual([]);
   });
 });
+
+describe('partite: carico sulla durata della seduta (sRPE di Foster)', () => {
+  const p1 = { ...players[0], id: 1 };
+  const p2 = { ...players[1], id: 2 };
+  const train: TrainingSession = { id: 1, teamId: 1, date: '2026-11-20', type: 'basket', minutes: 90, notes: '', createdAt: 0, updatedAt: 0 };
+  const match: TrainingSession = { id: 2, teamId: 1, date: '2026-11-22', type: 'partita', minutes: 110, notes: '', createdAt: 0, updatedAt: 0 };
+  const e = (sessionId: number, playerId: number, rpe: number, minutes: number | null): RpeEntry => ({ teamId: 1, sessionId, playerId, rpe, minutes, source: 'staff', updatedAt: 0 });
+  const es = [e(1, 1, 6, null), e(1, 2, 5, 60), e(2, 1, 7, 32), e(2, 2, 2, 2)];
+
+  it('in partita TL = RPE × durata; i minuti giocati non entrano nel calcolo', () => {
+    const load = toLoadEntries([train, match], es, [p1, p2]);
+    const tl = (pid: number, date: string) => load.find((x) => x.athlete === pid && x.date === date)!;
+    expect(tl(1, match.date).minutes).toBe(110); // 7 × 110 = 770, non 7 × 32
+    expect(tl(2, match.date).minutes).toBe(110); // 2 × 110 = 220, non 2 × 2
+    // allenamento: i minuti del singolo valgono ancora (es. uscito prima)
+    expect(tl(1, train.date).minutes).toBe(90);
+    expect(tl(2, train.date).minutes).toBe(60);
+  });
+
+  it('report: TL della partita e opzione "solo allenamenti"', () => {
+    const all = buildLoadReport({ team, players: [p1, p2], sessions: [train, match], entries: es, from: train.date, to: match.date, windowDays: 7 });
+    const a1 = all.athletes.find((a) => a.player.id === 1)!;
+    expect(a1.rows.find((r) => r.date === match.date)!.tl).toBe(770);
+    expect(all.matchSessions).toBe(1);
+    expect(all.includeMatches).toBe(true);
+    const only = buildLoadReport({ team, players: [p1, p2], sessions: [train, match], entries: es, from: train.date, to: match.date, windowDays: 7, includeMatches: false });
+    expect(only.sessions.map((s) => s.id)).toEqual([1]);
+    expect(only.matchSessions).toBe(0);
+    expect(only.includeMatches).toBe(false);
+    expect(only.athletes.find((a) => a.player.id === 1)!.rows.map((r) => r.date)).toEqual([train.date]);
+  });
+});

@@ -76,6 +76,28 @@ function Metric({ color, label, value, children }: { color?: string; label: stri
   );
 }
 
+/** Partite incluse o escluse dal calcolo del carico (Work Load, medie, grafici). */
+function MatchToggle({ include, onChange }: { include: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <div className="mt-2 flex items-center gap-2 px-1">
+      <span className="text-[13px] text-ink-muted">Partite</span>
+      <div className="flex rounded-full bg-white/[.06] p-0.5 text-[13px] font-semibold">
+        {([true, false] as const).map((v) => (
+          <button
+            key={String(v)}
+            onClick={() => (haptic.select(), onChange(v))}
+            aria-pressed={include === v}
+            className={cx('h-8 rounded-full px-3 transition', include === v ? 'bg-white/[.12] text-ink' : 'text-ink-muted')}
+          >
+            {v ? 'Incluse' : 'Escluse'}
+          </button>
+        ))}
+      </div>
+      {!include && <span className="text-[12px] text-ink-faint">solo allenamenti</span>}
+    </div>
+  );
+}
+
 function Toolbar({ windowDays, onChange, onExport }: { windowDays: number; onChange: (d: number) => void; onExport?: () => void }) {
   const step = 'grid h-8 w-8 place-items-center rounded-full bg-white/[.06] text-ink-muted active:scale-90';
   return (
@@ -103,6 +125,9 @@ export function LoadAnalysis({
   windowDays,
   onWindowChange,
   matchDates,
+  matchCount = 0,
+  includeMatches = true,
+  onIncludeMatches,
   onExport,
 }: {
   players: Player[];
@@ -111,6 +136,10 @@ export function LoadAnalysis({
   onWindowChange: (d: number) => void;
   /** date delle sedute di tipo Partita (barre tratteggiate) */
   matchDates?: Set<string>;
+  /** sedute di tipo Partita in totale (anche se escluse dal calcolo) */
+  matchCount?: number;
+  includeMatches?: boolean;
+  onIncludeMatches?: (v: boolean) => void;
   /** apre il report/export (con l'atleta selezionato, se c'è) */
   onExport?: (athleteId?: number) => void;
 }) {
@@ -165,6 +194,7 @@ export function LoadAnalysis({
     return (
       <>
         <Toolbar windowDays={windowDays} onChange={onWindowChange} onExport={onExport && (() => onExport())} />
+        {matchCount > 0 && onIncludeMatches && <MatchToggle include={includeMatches} onChange={onIncludeMatches} />}
 
         <div className="mt-3 grid grid-cols-3 gap-2">
           {(['high', 'ok', 'low'] as Zone[]).map((z) => {
@@ -241,7 +271,9 @@ export function LoadAnalysis({
             {selected.number && <span className="text-brand-text">{selected.number} </span>}
             {surnameFirst(selected.name)}
           </b>
-          <span className="text-[12px] text-ink-muted">Media mobile su {windowDays} giorni</span>
+          <span className="text-[12px] text-ink-muted">
+            Media mobile su {windowDays} giorni{matchCount > 0 && !includeMatches ? ' · solo allenamenti' : ''}
+          </span>
         </div>
         {onExport && (
           <button onClick={() => onExport(selected.id)} aria-label="Report PDF dell'atleta" className="grid h-11 w-11 place-items-center rounded-full bg-white/5 text-accent-light active:scale-90">
