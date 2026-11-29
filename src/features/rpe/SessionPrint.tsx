@@ -51,7 +51,7 @@ export function SessionPrint({ data, onDone }: { data: SessionPrintData; onDone:
 
   const { session: s, team } = data;
   const pal = sessionPalette(team);
-  const { rows, answered, rpeAvg, tlAvg, tlTot, hasWl } = sessionSummary(data);
+  const { rows, answered, rpeAvg, tlAvg, tlTot, hasWl, isMatch, minutesOf } = sessionSummary(data);
   const now = new Date();
   const tiles: [string, string, string?][] = [
     ['Risposte', `${answered.length}/${rows.length}`],
@@ -92,7 +92,7 @@ export function SessionPrint({ data, onDone }: { data: SessionPrintData; onDone:
             <th>Atleta</th>
             <th>RPE</th>
             <th>Percezione</th>
-            <th className="pr-r">Min</th>
+            <th className="pr-r">{isMatch ? 'Giocati' : 'Min'}</th>
             <th className="pr-r">TL</th>
             {hasWl && <th className="pr-r">Work Load</th>}
           </tr>
@@ -119,7 +119,7 @@ export function SessionPrint({ data, onDone }: { data: SessionPrintData; onDone:
                   )}
                 </td>
                 <td>{muted ? 'Nessuna risposta' : r.label}</td>
-                <td className="pr-r">{r.minutes}</td>
+                <td className="pr-r">{minutesOf(r)}</td>
                 <td className="pr-r pr-strong">{r.tl != null ? Math.round(r.tl) : '–'}</td>
                 {hasWl && (
                   <td className="pr-r pr-strong">
@@ -140,7 +140,9 @@ export function SessionPrint({ data, onDone }: { data: SessionPrintData; onDone:
       </table>
 
       <p className="pr-note">
-        RPE = fatica percepita (scala CR-10, 0–10). TL = RPE × minuti.
+        {isMatch
+          ? `RPE = fatica percepita della partita (scala CR-10, 0–10). TL = RPE × durata della seduta (${s.minutes} min, dal riscaldamento alla fine); i minuti giocati sono informativi.`
+          : 'RPE = fatica percepita (scala CR-10, 0–10). TL = RPE × minuti.'}
         {hasWl && ` Work Load = TL del giorno ÷ media personale; punto: rosso ${ZONE.high.t}, verde ${ZONE.ok.t}, arancio ${ZONE.low.t}.`}
       </p>
       <footer className="pr-foot">

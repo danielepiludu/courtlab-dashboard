@@ -145,6 +145,17 @@ export type SessionType = 'basket' | 'partita';
 export const SESSION_TYPES: SessionType[] = ['basket', 'partita'];
 export const SESSION_TYPE_LABEL: Record<SessionType, string> = { basket: 'Allenamento tecnico', partita: 'Partita' };
 
+/**
+ * Minuti con cui si calcola il carico (TL = RPE × minuti), metodo sRPE di Foster.
+ * - Allenamento: quelli del singolo se diversi (arrivato tardi, uscito prima), altrimenti la durata della seduta.
+ * - Partita: sempre la durata della seduta (dal riscaldamento alla fine). L'RPE dell'atleta vale per
+ *   tutta la partita e tiene già conto di quanto ha giocato: moltiplicarlo anche per i minuti in campo
+ *   conterebbe due volte la stessa differenza. I minuti giocati restano un dato informativo.
+ */
+export function tlMinutes(session: Pick<TrainingSession, 'type' | 'minutes'>, entry?: Pick<RpeEntry, 'minutes'> | null): number {
+  return session.type === 'partita' ? session.minutes : (entry?.minutes ?? session.minutes);
+}
+
 export interface TrainingSession {
   id?: number;
   teamId: number;

@@ -32,6 +32,7 @@ export function ExportSheet({
   sessions,
   entries,
   windowDays,
+  includeMatches = true,
   athleteId,
 }: {
   open: boolean;
@@ -41,6 +42,8 @@ export function ExportSheet({
   sessions: TrainingSession[];
   entries: RpeEntry[];
   windowDays: number;
+  /** false = solo allenamenti, come nell'analisi */
+  includeMatches?: boolean;
   /** report di un solo atleta (aperto dalla sua scheda) */
   athleteId?: number;
 }) {
@@ -57,8 +60,8 @@ export function ExportSheet({
 
   const range = preset === 'custom' ? { from: from <= to ? from : to, to: from <= to ? to : from } : presetRange(preset, today, first);
   const report = useMemo(
-    () => buildLoadReport({ team, players, sessions, entries, games: games ?? [], reports: reports ?? [], from: range.from, to: range.to, windowDays }),
-    [team, players, sessions, entries, games, reports, range.from, range.to, windowDays],
+    () => buildLoadReport({ team, players, sessions, entries, games: games ?? [], reports: reports ?? [], from: range.from, to: range.to, windowDays, includeMatches }),
+    [team, players, sessions, entries, games, reports, range.from, range.to, windowDays, includeMatches],
   );
   const rpeCount = report.athletes.reduce((n, a) => n + a.answered, 0);
 
@@ -119,7 +122,7 @@ export function ExportSheet({
         </b>
         {report.liveGames > 0 && <> · {report.liveGames === 1 ? '1 partita monitorata' : `${report.liveGames} partite monitorate`} con minuti e INT</>}
         <br />
-        Dal {range.from.split('-').reverse().join('/')} al {range.to.split('-').reverse().join('/')} · media mobile {windowDays} giorni
+        Dal {range.from.split('-').reverse().join('/')} al {range.to.split('-').reverse().join('/')} · media mobile {windowDays} giorni{includeMatches ? '' : ' · solo allenamenti (partite escluse)'}
       </div>
 
       {!athlete && (

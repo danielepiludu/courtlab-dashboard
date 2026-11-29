@@ -7,7 +7,7 @@ import type { jsPDF as JsPDF } from 'jspdf';
 import { contrast, darken, hexToRgb, normalizeHex } from '@/theme/color';
 import { RPE_SCALE, acwrZone, entryTL } from '@/engine/load';
 import { APP } from '@/config';
-import { SESSION_TYPE_LABEL, compareSurname, surnameFirst, type Player, type RpeEntry, type Team, type TrainingSession } from '@/db/types';
+import { SESSION_TYPE_LABEL, compareSurname, surnameFirst, tlMinutes, type Player, type RpeEntry, type Team, type TrainingSession } from '@/db/types';
 import { fmtLong } from '@/lib/dates';
 import { printColor } from '@/features/report/pdf';
 
@@ -53,8 +53,10 @@ export function sessionSummary(input: Pick<SessionPdfInput, 'session' | 'players
   const rows = players.map((p) => {
     const e = byPlayer.get(p.id!);
     const rpe = e?.rpe ?? null;
-    const minutes = e?.minutes ?? s.minutes;
-    return { p, rpe, minutes, tl: entryTL({ rpe, minutes }), wl: input.workLoad?.get(p.id!) ?? null, label: rpe != null ? (RPE_SCALE.find((v) => v.value === rpe)?.label ?? '') : '' };
+    // minuti del carico (in partita: durata della seduta) e, in partita, minuti giocati informativi
+    const minutes = tlMinutes(s, e);
+    const played = s.type === 'partita' ? (e?.minutes ?? null) : null;
+    return { p, rpe, minutes, played, tl: entryTL({ rpe, minutes }), wl: input.workLoad?.get(p.id!) ?? null, label: rpe != null ? (RPE_SCALE.find((v) => v.value === rpe)?.label ?? '') : '' };
   });
   const answered = rows.filter((r) => r.rpe != null);
   const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
@@ -65,6 +67,9 @@ export function sessionSummary(input: Pick<SessionPdfInput, 'session' | 'players
     tlAvg: avg(answered.map((r) => r.tl ?? 0)),
     tlTot: answered.reduce((t, r) => t + (r.tl ?? 0), 0),
     hasWl: rows.some((r) => r.wl != null),
+    isMatch: s.type === 'partita',
+    /** colonna minuti: in partita i minuti giocati, in allenamento quelli del carico */
+    minutesOf: (r: { minutes: number; played: number | null }) => (s.type === 'partita' ? (r.played == null ? '–' : String(r.played)) : String(r.minutes)),
   };
 }
 
@@ -112,7 +117,7 @@ export async function buildSessionPdf(input: SessionPdfInput): Promise<JsPDF> {
   text(APP.name, W - M, 11, { size: 8.5, color: onPrimary, align: 'right' });
 
   // ── riepilogo ──
-  const { rows, answered, rpeAvg, tlAvg, tlTot, hasWl } = sessionSummary(input);
+  const { rows, answered, rpeAvg, tlAvg, tlTot, hasWl, isMatch, minutesOf } = sessionSummary(input);
 
   let y = 38;
   const tiles: [string, string][] = [
@@ -138,7 +143,7 @@ export async function buildSessionPdf(input: SessionPdfInput): Promise<JsPDF> {
     { h: 'Atleta', w: 50, a: 'left' },
     { h: 'RPE', w: 40, a: 'left' },
     { h: 'Percezione', w: 38, a: 'left' },
-    { h: 'Min', w: 12, a: 'right' },
+    { h: isMatch ? 'Giocati' : 'Min', w: 12, a: 'right' },
     { h: 'TL', w: 16, a: 'right' },
     ...(hasWl ? [{ h: 'Work Load', w: 20, a: 'right' as const }] : []),
   ];
@@ -191,7 +196,7 @@ export async function buildSessionPdf(input: SessionPdfInput): Promise<JsPDF> {
     text(r.rpe != null ? r.label : 'Nessuna risposta', x + 2, mid, { size: 8, color: muted ? MUTED : INK });
     x += cols[3].w;
     // minuti, TL
-    text(String(r.minutes), x + cols[4].w - 2, mid, { size: 8.5, color: muted ? MUTED : INK, align: 'right' });
+    text(minutesOf(r), x + cols[4].w - 2, mid, { size: 8.5, color: muted ? MUTED : INK, align: 'right' });
     x += cols[4].w;
     text(r.tl != null ? String(Math.round(r.tl)) : '–', x + cols[5].w - 2, mid, { size: 8.8, bold: !muted, color: muted ? MUTED : INK, align: 'right' });
     x += cols[5].w;
@@ -215,10 +220,14 @@ export async function buildSessionPdf(input: SessionPdfInput): Promise<JsPDF> {
     y = 16;
   }
   const notes = [
-    'RPE = fatica percepita (scala CR-10, 0–10). TL = RPE × minuti.',
+    isMatch
+      ? `RPE = fatica percepita della partita (scala CR-10, 0–10). TL = RPE × durata della seduta (${s.minutes} min, dal riscaldamento alla fine); i minuti giocati sono informativi.`
+      : 'RPE = fatica percepita (scala CR-10, 0–10). TL = RPE × minuti.',
     ...(hasWl ? [`Work Load = TL del giorno ÷ media personale; punto: rosso ${ZONE_TXT.high}, verde ${ZONE_TXT.ok}, arancio ${ZONE_TXT.low}.`] : []),
   ];
-  notes.forEach((l, i) => text(l, M, y + i * 4, { size: 7.5, color: MUTED }));
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  notes.flatMap((l) => doc.splitTextToSize(l, W - 2 * M) as string[]).forEach((l, i) => text(l, M, y + i * 3.6, { size: 7.5, color: MUTED }));
 
   // ── piè di pagina ──
   const pages = doc.getNumberOfPages();

@@ -163,12 +163,30 @@ export function RpeScreen() {
   const [importOpen, setImportOpen] = useState(false);
   const [exportFor, setExportFor] = useState<{ id?: number } | null>(null);
   const [windowDays, setWindowDays] = useState(readWindow);
+  // partite nel calcolo del carico: incluse di default, escludibili per guardare solo gli allenamenti
+  const [includeMatches, setIncludeMatches] = useState(() => {
+    try {
+      return localStorage.getItem('bm-rpe-matches') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const changeIncludeMatches = (v: boolean) => {
+    setIncludeMatches(v);
+    try {
+      localStorage.setItem('bm-rpe-matches', v ? '1' : '0');
+    } catch {
+      /* ignora */
+    }
+  };
   useSurveySync(sessions);
   useRefreshOpenLinks(sessions, team, players);
 
   const sessionsAsc = useMemo(() => [...(sessions ?? [])].sort((a, b) => a.date.localeCompare(b.date)), [sessions]);
-  const matchDates = useMemo(() => new Set(sessionsAsc.filter((s) => s.type === 'partita').map((s) => s.date)), [sessionsAsc]);
-  const loadEntries = useMemo(() => toLoadEntries(sessionsAsc, entries ?? [], players), [sessionsAsc, entries, players]);
+  const matchCount = useMemo(() => sessionsAsc.filter((s) => s.type === 'partita').length, [sessionsAsc]);
+  const loadSessions = useMemo(() => (includeMatches ? sessionsAsc : sessionsAsc.filter((s) => s.type !== 'partita')), [sessionsAsc, includeMatches]);
+  const matchDates = useMemo(() => new Set(loadSessions.filter((s) => s.type === 'partita').map((s) => s.date)), [loadSessions]);
+  const loadEntries = useMemo(() => toLoadEntries(loadSessions, entries ?? [], players), [loadSessions, entries, players]);
 
   const changeWindow = (d: number) => {
     const v = Math.min(28, Math.max(2, windowDays + d));
@@ -276,6 +294,9 @@ export function RpeScreen() {
             windowDays={windowDays}
             onWindowChange={changeWindow}
             matchDates={matchDates}
+            matchCount={matchCount}
+            includeMatches={includeMatches}
+            onIncludeMatches={changeIncludeMatches}
             onExport={(id) => setExportFor({ id })}
           />
         )}
@@ -292,6 +313,7 @@ export function RpeScreen() {
           sessions={sessions ?? []}
           entries={entries ?? []}
           windowDays={windowDays}
+          includeMatches={includeMatches}
           athleteId={exportFor?.id}
         />
       )}

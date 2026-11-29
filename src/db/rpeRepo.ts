@@ -1,6 +1,6 @@
 /** Sedute di allenamento e RPE: lettura/scrittura e conversione per il motore di carico. */
 import { db } from './db';
-import type { Player, RpeEntry, TrainingSession } from './types';
+import { tlMinutes, type Player, type RpeEntry, type TrainingSession } from './types';
 import type { LoadEntry } from '@/engine/load';
 import { todayISO } from '@/lib/dates';
 
@@ -70,7 +70,7 @@ export function toLoadEntries(sessions: TrainingSession[], entries: RpeEntry[], 
     const m = bySession.get(s.id!) ?? new Map();
     for (const p of players) {
       const e = m.get(p.id!);
-      out.push({ athlete: p.id!, date: s.date, rpe: e?.rpe ?? null, minutes: e?.minutes ?? s.minutes });
+      out.push({ athlete: p.id!, date: s.date, rpe: e?.rpe ?? null, minutes: tlMinutes(s, e) });
     }
   }
   return out;
