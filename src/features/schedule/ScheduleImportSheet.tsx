@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BellRing, CalendarPlus, Check, FileUp, TriangleAlert } from 'lucide-react';
+import { BellRing, CalendarClock, CalendarPlus, Check, Dumbbell, FileUp, TriangleAlert } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Sheet } from '@/components/ui/Sheet';
 import { Button } from '@/components/ui/Button';
@@ -10,7 +10,8 @@ import { haptic } from '@/lib/haptics';
 import { cx } from '@/lib/cx';
 import { toast } from '@/store/feedback';
 import { buildGrid, labelKey, overlaps, planWeek, weekKey, type PlannedEvent, type RuleMode, type ScheduleGrid, type ScheduleRules } from './parse';
-import { eventsToIcs, loadRules, saveRules, saveWeek } from './scheduleRepo';
+import { eventsToIcs, icsPartEvents, loadRules, saveRules, saveWeek, type IcsPart } from './scheduleRepo';
+import type { ScheduleEvent } from '@/db/types';
 import { askNotificationPermission } from './useReminderAlarm';
 
 const MODES: { value: RuleMode; label: string }[] = [
@@ -103,21 +104,9 @@ export function ScheduleImportSheet({ open, onClose, teamId }: { open: boolean; 
     }
   };
 
-  const exportIcs = async () => {
-    if (!grid) return;
-    const evs = await db.events.where('week').equals(weekKey(grid)).filter((e) => e.teamId === teamId).toArray();
-    const name = `orario-${weekKey(grid)}.ics`;
-    const r = await deliverFile(new Blob([eventsToIcs(evs)], { type: 'text/calendar' }), name, 'share');
-    if (r === 'downloaded') toast('File del calendario salvato: aprilo per aggiungere gli impegni', 'success', 4000);
-  };
-
-  // promemoria RPE da oggi in poi (per chi ha già aggiunto gli allenamenti al calendario)
-  const upcoming = useLiveQuery(async () => (open ? (await db.events.where('teamId').equals(teamId).toArray()).filter((e) => e.rpe && e.date >= todayISO()) : []), [open, teamId]) ?? [];
-  const exportReminders = async () => {
-    const evs = [...upcoming].sort((a, b) => a.date.localeCompare(b.date) || a.end.localeCompare(b.end));
-    const r = await deliverFile(new Blob([eventsToIcs(evs, { onlyReminders: true })], { type: 'text/calendar' }), `promemoria-rpe-${todayISO()}.ics`, 'share');
-    if (r === 'downloaded') toast('File dei promemoria salvato: aprilo per aggiungerli al calendario', 'success', 4000);
-  };
+  // impegni della settimana appena salvata / da oggi in poi (per aggiungerli al calendario del telefono)
+  const weekEvents = useLiveQuery(async () => (grid && saved != null ? db.events.where('week').equals(weekKey(grid)).filter((e) => e.teamId === teamId).toArray() : []), [grid, saved, teamId]) ?? [];
+  const upcoming = useLiveQuery(async () => (open ? (await db.events.where('teamId').equals(teamId).toArray()).filter((e) => e.date >= todayISO()) : []), [open, teamId]) ?? [];
 
   const week = grid ? `${dayLabel(grid.dates[0]!)} – ${dayLabel(grid.dates[6]!)}` : '';
 
@@ -130,22 +119,18 @@ export function ScheduleImportSheet({ open, onClose, teamId }: { open: boolean; 
       subtitle={grid ? week : 'PDF della società: squadre in riga, giorni in colonna'}
       footer={
         saved != null ? (
-          <div className="grid grid-cols-2 gap-2">
-            <Button size="lg" icon={<CalendarPlus size={20} />} onClick={() => void exportIcs()}>
-              Calendario
-            </Button>
-            <Button
-              variant="primary"
-              size="lg"
-              onClick={() => {
-                // avvisi di fine allenamento anche come notifica del telefono
-                askNotificationPermission();
-                onClose();
-              }}
-            >
-              Fatto
-            </Button>
-          </div>
+          <Button
+            variant="primary"
+            size="lg"
+            className="w-full"
+            onClick={() => {
+              // avvisi di fine allenamento anche come notifica del telefono
+              askNotificationPermission();
+              onClose();
+            }}
+          >
+            Fatto
+          </Button>
         ) : grid ? (
           <Button variant="primary" size="lg" className="w-full" disabled={busy || !chosen.length} icon={<Check size={20} />} onClick={() => void save()}>
             {replacing ? 'Aggiorna' : 'Salva'} {chosen.length} impegni
@@ -160,32 +145,21 @@ export function ScheduleImportSheet({ open, onClose, teamId }: { open: boolean; 
       <input ref={input} type="file" accept="application/pdf,.pdf" className="hidden" onChange={(e) => e.target.files?.[0] && void pick(e.target.files[0])} />
 
       {saved != null ? (
-        <div className="py-4 text-center">
-          <div className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-full bg-ok/15 text-ok">
-            <Check size={28} />
+        <div className="pt-2">
+          <div className="text-center">
+            <div className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-full bg-ok/15 text-ok">
+              <Check size={28} />
+            </div>
+            <b className="block text-[17px]">{saved} impegni salvati</b>
+            <p className="mt-2 text-[14px] leading-snug text-ink-muted">Li trovi nel calendario della Home. A fine di ogni allenamento tecnico con l'RPE, Courtlab ti ricorda di mandarlo.</p>
           </div>
-          <b className="block text-[17px]">{saved} impegni salvati</b>
-          <p className="mt-2 text-[14px] leading-snug text-ink-muted">
-            Li trovi nel calendario della Home. A fine di ogni allenamento tecnico con l'RPE, Courtlab ti ricorda di mandarlo.
-            <br />
-            Con <b className="text-ink">Calendario</b> li aggiungi al calendario del telefono, con un evento «Manda RPE» all'ora di fine di ogni allenamento tecnico e il suo avviso: arriva anche ad app chiusa.
-          </p>
+          <CalendarExport events={weekEvents} name={grid ? weekKey(grid) : todayISO()} />
         </div>
       ) : !grid ? (
         <div className="py-2 text-[14px] leading-relaxed text-ink-muted">
           <p>Carica il PDF dell'orario della settimana (quello che arriva su WhatsApp: salvalo nel telefono, poi sceglilo qui).</p>
           <p className="mt-2">Courtlab legge la griglia, tiene solo le tue squadre e ti mostra gli impegni da confermare. Se ricarichi la stessa settimana, l'orario viene aggiornato.</p>
-          {upcoming.length > 0 && (
-            <div className="mt-4 rounded-2xl bg-surface p-3">
-              <b className="block text-[15px] text-ink">Promemoria RPE nel calendario</b>
-              <p className="mt-1 text-[13px] leading-snug">
-                {upcoming.length} {upcoming.length === 1 ? 'evento' : 'eventi'} «Manda RPE» all'ora di fine degli allenamenti tecnici, con avviso. Solo i promemoria: gli allenamenti già aggiunti non si duplicano.
-              </p>
-              <Button className="mt-2 w-full" icon={<BellRing size={18} />} onClick={() => void exportReminders()}>
-                Aggiungi i promemoria
-              </Button>
-            </div>
-          )}
+          {upcoming.length > 0 && <CalendarExport events={upcoming} name={`da-${todayISO()}`} />}
         </div>
       ) : (
         <>
@@ -278,5 +252,76 @@ export function ScheduleImportSheet({ open, onClose, teamId }: { open: boolean; 
         </>
       )}
     </Sheet>
+  );
+}
+
+const PARTS: { part: IcsPart; icon: JSX.Element; title: string; file: string; where: JSX.Element }[] = [
+  {
+    part: 'mine',
+    icon: <Dumbbell size={18} />,
+    title: 'Le tue sedute',
+    file: 'sedute',
+    where: (
+      <>
+        Palestra e sedute senza RPE. Importale nel <b className="text-ink">calendario principale</b>: avviso 30 minuti prima.
+      </>
+    ),
+  },
+  {
+    part: 'tech',
+    icon: <CalendarClock size={18} />,
+    title: 'Allenamenti tecnici',
+    file: 'tecnici',
+    where: (
+      <>
+        Per vederli in agenda, senza avviso. Importali nel calendario <b className="text-ink">Tecnici</b> (notifiche: nessuna).
+      </>
+    ),
+  },
+  {
+    part: 'rpe',
+    icon: <BellRing size={18} />,
+    title: 'Manda RPE',
+    file: 'manda-rpe',
+    where: (
+      <>
+        Un evento all'ora di fine di ogni tecnico. Importali nel calendario <b className="text-ink">RPE</b> (notifiche: 0 minuti prima).
+      </>
+    ),
+  },
+];
+
+/** Aggiunta al calendario del telefono: tre file, ognuno nel suo calendario con i suoi avvisi. */
+function CalendarExport({ events, name }: { events: ScheduleEvent[]; name: string }) {
+  const sorted = [...events].sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
+  const send = async (part: IcsPart, file: string) => {
+    haptic.select();
+    const r = await deliverFile(new Blob([eventsToIcs(icsPartEvents(sorted, part), [part])], { type: 'text/calendar' }), `courtlab-${file}-${name}.ics`, 'share');
+    if (r === 'downloaded') toast('File salvato: aprilo e scegli il calendario giusto', 'success', 4000);
+  };
+  return (
+    <div className="mt-4 rounded-2xl bg-surface p-3 text-left">
+      <b className="block text-[15px] text-ink">Aggiungi al calendario del telefono</b>
+      <p className="mt-1 text-[13px] leading-snug text-ink-muted">Tre file, ognuno nel suo calendario: così ognuno ha il suo avviso.</p>
+      <div className="mt-2 space-y-2">
+        {PARTS.map(({ part, icon, title, file, where }) => {
+          const n = icsPartEvents(sorted, part).length;
+          return (
+            <div key={part} className={cx('flex items-center gap-3 rounded-xl bg-white/[.04] px-3 py-2.5', !n && 'opacity-50')}>
+              <span className="shrink-0 text-ink-muted">{icon}</span>
+              <span className="min-w-0 flex-1">
+                <b className="block text-[14px] leading-tight text-ink">
+                  {title} <span className="font-semibold text-ink-muted">· {n}</span>
+                </b>
+                <span className="block text-[12px] leading-snug text-ink-muted">{where}</span>
+              </span>
+              <Button size="sm" disabled={!n} icon={<CalendarPlus size={16} />} onClick={() => void send(part, file)}>
+                Aggiungi
+              </Button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }

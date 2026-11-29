@@ -97,12 +97,18 @@ export async function dismissReminder(e: ScheduleEvent) {
 }
 
 /**
- * File .ics per il calendario del telefono.
- * Per ogni allenamento con RPE c'è un evento a sé, "Manda RPE", all'ora di fine con l'avviso
- * "all'ora dell'evento": è il tipo di avviso che tutti i calendari leggono anche importando un file.
- * `onlyReminders` esporta solo questi (per chi ha già aggiunto gli allenamenti).
+ * Parti del calendario, da importare ognuna nel suo calendario del telefono
+ * (gli avvisi predefiniti di ogni calendario decidono quando suonare):
+ * - `mine`: le sedute a cui partecipo (senza RPE: palestra, U14…), avviso 30 minuti prima;
+ * - `tech`: gli allenamenti tecnici con RPE, senza avviso;
+ * - `rpe`: un evento "Manda RPE" all'ora di fine di ogni tecnico, avviso all'ora dell'evento.
  */
-export function eventsToIcs(events: ScheduleEvent[], opts: { onlyReminders?: boolean } = {}): string {
+export type IcsPart = 'mine' | 'tech' | 'rpe';
+export const ICS_PARTS: IcsPart[] = ['mine', 'tech', 'rpe'];
+export const icsPartEvents = (events: ScheduleEvent[], part: IcsPart) => events.filter((e) => (part === 'mine' ? !e.rpe : e.rpe));
+
+/** File .ics per il calendario del telefono (senza `parts`: tutte e tre le parti). */
+export function eventsToIcs(events: ScheduleEvent[], parts: IcsPart[] = ICS_PARTS): string {
   const dt = (date: string, hm: string) => `${date.replace(/-/g, '')}T${hm.replace(':', '')}00`;
   const plus = (hm: string, min: number) => {
     const t = toMin(hm) + min;
@@ -111,22 +117,26 @@ export function eventsToIcs(events: ScheduleEvent[], opts: { onlyReminders?: boo
   const esc = (s: string) => s.replace(/[\\,;]/g, (c) => `\\${c}`).replace(/\n/g, '\\n');
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
   const uid = (e: ScheduleEvent, what: string) => `UID:courtlab-${e.group.replace(/\s+/g, '')}-${e.date}-${e.start.replace(':', '')}-${what}@courtlab`;
+  const alarm = (text: string, trigger: string) => ['BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(text)}`, `TRIGGER:${trigger}`, 'END:VALARM'];
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Courtlab//Orario//IT', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
+  const want = new Set(parts);
   for (const e of events) {
-    if (!opts.onlyReminders) {
+    const title = `${e.group} · ${e.kind === 'palestra' ? 'Palestra' : 'Allenamento'}`;
+    if (want.has(e.rpe ? 'tech' : 'mine')) {
       lines.push(
         'BEGIN:VEVENT',
         uid(e, e.kind),
         `DTSTAMP:${stamp}`,
         `DTSTART:${dt(e.date, e.start)}`,
         `DTEND:${dt(e.date, e.end)}`,
-        `SUMMARY:${esc(`${e.group} · ${e.kind === 'palestra' ? 'Palestra' : 'Allenamento'}`)}`,
+        `SUMMARY:${esc(title)}`,
         ...(e.venue ? [`LOCATION:${esc(e.venue)}`] : []),
         `DESCRIPTION:${esc(e.detail)}`,
+        ...(e.rpe ? [] : alarm(`${title} alle ${e.start}`, '-PT30M')),
         'END:VEVENT',
       );
     }
-    if (e.rpe) {
+    if (e.rpe && want.has('rpe')) {
       // fine allenamento: evento breve con avviso all'ora d'inizio (cioè alla fine dell'allenamento)
       const end2 = toMin(e.end) + 10 < 24 * 60 ? plus(e.end, 10) : e.end;
       lines.push(
@@ -137,11 +147,7 @@ export function eventsToIcs(events: ScheduleEvent[], opts: { onlyReminders?: boo
         `DTEND:${dt(e.date, end2)}`,
         `SUMMARY:${esc(`Manda RPE · ${e.group}`)}`,
         `DESCRIPTION:${esc(`Fine allenamento ${e.group} (${e.start}–${e.end}). Apri Courtlab e tocca "Manda".`)}`,
-        'BEGIN:VALARM',
-        'ACTION:DISPLAY',
-        `DESCRIPTION:${esc(`Manda l'RPE · ${e.group}`)}`,
-        'TRIGGER:PT0M',
-        'END:VALARM',
+        ...alarm(`Manda l'RPE · ${e.group}`, 'PT0M'),
         'END:VEVENT',
       );
     }
