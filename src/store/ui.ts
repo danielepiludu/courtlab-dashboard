@@ -31,6 +31,10 @@ interface UIState {
   reportGameId: number | null;
   openReport: (gameId: number) => void;
   closeReport: () => void;
+  /** seduta RPE da aprire (es. dal promemoria "Manda RPE") */
+  rpeSessionId: number | null;
+  openRpeSession: (id: number) => void;
+  clearRpeSession: () => void;
   /** bozza di convocazione, separata per ogni squadra */
   setups: Record<number, SetupDraft>;
   patchSetup: (p: Partial<SetupDraft>) => void;
@@ -51,6 +55,9 @@ export const useUI = create<UIState>()(
       reportGameId: null,
       openReport: (reportGameId) => set({ reportGameId }),
       closeReport: () => set({ reportGameId: null }),
+      rpeSessionId: null,
+      openRpeSession: (rpeSessionId) => set({ rpeSessionId, tab: 'rpe' }),
+      clearRpeSession: () => set({ rpeSessionId: null }),
       setups: {},
       patchSetup: (p) => {
         const id = get().activeTeamId;

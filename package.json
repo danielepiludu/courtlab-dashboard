@@ -1,7 +1,7 @@
 {
   "name": "courtlab",
   "private": true,
-  "version": "2.10.1",
+  "version": "2.11.0",
   "type": "module",
   "description": "Courtlab — minuti giocati, carico di fatica (INT) e prestazione dei giocatori, multi-squadra",
   "scripts": {
@@ -20,6 +20,7 @@
     "dexie-react-hooks": "^1.1.7",
     "jspdf": "^2.5.2",
     "lucide-react": "^1.77.0",
+    "pdfjs-dist": "^4.10.38",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "read-excel-file": "^5.8.8",

@@ -127,10 +127,10 @@ create table if not exists public.sync_records (
 );
 create index if not exists sync_records_pull on public.sync_records (owner, server_at);
 
--- tipi di elementi ammessi (aggiornato quando l'app ne aggiunge di nuovi: rieseguire lo script)
+-- tipi di elementi: nomi semplici (lettere minuscole), così i tipi nuovi dell'app non richiedono di rieseguire lo script
 alter table public.sync_records drop constraint if exists sync_records_kind_check;
 alter table public.sync_records add constraint sync_records_kind_check
-  check (kind in ('teams', 'players', 'games', 'reports', 'sessions', 'rpe', 'msessions', 'measures'));
+  check (kind ~ '^[a-z]{2,24}$');
 
 alter table public.sync_records enable row level security;
 drop policy if exists "ognuno vede e modifica solo i propri dati" on public.sync_records;

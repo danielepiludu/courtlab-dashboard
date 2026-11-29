@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
-import { CalendarPlus, ChevronDown, CirclePlay, Lock, MapPin, Plane, Plus, Settings } from 'lucide-react';
+import { CalendarPlus, ChevronDown, CirclePlay, FileUp, Lock, MapPin, Plane, Plus, Settings } from 'lucide-react';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { SettingsSheet } from '@/components/SettingsSheet';
 import { Button } from '@/components/ui/Button';
 import { EmptyState, SectionTitle } from '@/components/ui/misc';
 import { TeamLogo } from '@/components/TeamLogo';
-import { useActiveTeam, useGames } from '@/db/hooks';
+import { useActiveTeam, useGames, useScheduleEvents } from '@/db/hooks';
 import { newGame } from '@/db/repo';
 import { type Game } from '@/db/types';
 import { fmtLong, parseISODate, relativeDay, todayISO, canStartOn } from '@/lib/dates';
@@ -15,6 +15,8 @@ import { TeamSwitcherSheet } from '@/features/teams/TeamSwitcherSheet';
 import { GameFormSheet } from './GameFormSheet';
 import { GameRow } from './GameRow';
 import { MonthCalendar } from './MonthCalendar';
+import { ScheduleImportSheet } from '@/features/schedule/ScheduleImportSheet';
+import { EventRow, RpeReminders } from '@/features/schedule/ScheduleWidgets';
 
 const firstOfMonth = (d: Date) => new Date(d.getFullYear(), d.getMonth(), 1);
 
@@ -75,6 +77,8 @@ export function HomeScreen() {
   const [selected, setSelected] = useState(todayISO);
   const [editing, setEditing] = useState<Game | null>(null);
   const [settings, setSettings] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const events = useScheduleEvents();
 
   const today = todayISO();
   const all = useMemo(() => games ?? [], [games]);
@@ -82,6 +86,7 @@ export function HomeScreen() {
   const next = upcoming[0];
   const finished = all.filter((g) => g.status === 'finished').reverse();
   const dayGames = all.filter((g) => g.date === selected);
+  const dayEvents = (events ?? []).filter((e) => e.date === selected);
 
   const changeMonth = (d: 1 | -1) => {
     haptic.tap();
@@ -132,6 +137,7 @@ export function HomeScreen() {
         }
       />
       <div className="mx-auto max-w-2xl px-4 pt-4">
+        <RpeReminders events={events} readOnly={readOnly} />
         {games === undefined ? null : next ? (
           <NextGameCard game={next} readOnly={readOnly} onPrepare={() => prepare(next)} onOpen={() => setEditing(next)} />
         ) : (
@@ -149,7 +155,17 @@ export function HomeScreen() {
           />
         )}
 
-        <SectionTitle>Calendario</SectionTitle>
+        <SectionTitle
+          right={
+            !readOnly && (
+              <button onClick={() => (haptic.tap(), setScheduleOpen(true))} className="flex h-8 items-center gap-1.5 rounded-full px-2 text-[13px] font-semibold text-accent-light active:scale-95">
+                <FileUp size={15} /> Orario
+              </button>
+            )
+          }
+        >
+          Calendario
+        </SectionTitle>
         <MonthCalendar
           month={month}
           dir={dir}
@@ -161,6 +177,7 @@ export function HomeScreen() {
             setSelected(today);
           }}
           games={all}
+          events={events}
           selected={selected}
           onSelect={(iso) => {
             setSelected(iso);
@@ -170,15 +187,17 @@ export function HomeScreen() {
         />
 
         {/* partite del giorno scelto nel calendario (oggi: già in evidenza in alto) */}
-        {(selected !== today || dayGames.some((g) => g.id !== next?.id)) && (
+        {(selected !== today || dayEvents.length > 0 || dayGames.some((g) => g.id !== next?.id)) && (
           <>
             <SectionTitle>{selected === today ? 'Oggi' : fmtLong(selected, false)}</SectionTitle>
             <div key={selected} className="stagger space-y-2">
-              {dayGames.length ? (
-                dayGames.map((g) => <GameRow key={g.id} game={g} onClick={() => openGame(g)} />)
-              ) : (
-                <p className="anim-fade px-1 text-[14px] text-ink-faint">Nessuna partita in questa data</p>
-              )}
+              {dayEvents.map((e) => (
+                <EventRow key={e.id} e={e} />
+              ))}
+              {dayGames.map((g) => (
+                <GameRow key={g.id} game={g} onClick={() => openGame(g)} />
+              ))}
+              {!dayGames.length && !dayEvents.length && <p className="anim-fade px-1 text-[14px] text-ink-faint">Nessun impegno in questa data</p>}
             </div>
           </>
         )}
@@ -231,6 +250,7 @@ export function HomeScreen() {
 
       <GameFormSheet game={editing} readOnly={readOnly} onClose={() => setEditing(null)} />
       <SettingsSheet open={settings} onClose={() => setSettings(false)} />
+      {!readOnly && <ScheduleImportSheet open={scheduleOpen} onClose={() => setScheduleOpen(false)} teamId={teamId} />}
       <TeamSwitcherSheet open={switcher} onClose={() => setSwitcher(false)} />
     </>
   );

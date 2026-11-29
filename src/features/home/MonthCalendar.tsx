@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { MONTHS, toISODate, todayISO, weekdayMon0 } from '@/lib/dates';
-import { outcomeOf, type Game } from '@/db/types';
+import { outcomeOf, type Game, type ScheduleEvent } from '@/db/types';
 import { haptic } from '@/lib/haptics';
 import { cx } from '@/lib/cx';
 
@@ -11,12 +11,14 @@ interface Props {
   onMonth: (delta: 1 | -1) => void;
   onToday: () => void;
   games: Game[];
+  /** impegni dall'orario settimanale */
+  events?: ScheduleEvent[];
   selected: string;
   onSelect: (iso: string) => void;
 }
 
 /** Calendario mensile (lunedì primo giorno). Swipe orizzontale per cambiare mese. */
-export function MonthCalendar({ month, dir, onMonth, onToday, games, selected, onSelect }: Props) {
+export function MonthCalendar({ month, dir, onMonth, onToday, games, events = [], selected, onSelect }: Props) {
   const today = todayISO();
   const y = month.getFullYear();
   const m = month.getMonth();
@@ -26,6 +28,8 @@ export function MonthCalendar({ month, dir, onMonth, onToday, games, selected, o
   while (cells.length % 7) cells.push(null);
   const byDate = new Map<string, Game[]>();
   for (const g of games) byDate.set(g.date, [...(byDate.get(g.date) ?? []), g]);
+  const evByDate = new Map<string, number>();
+  for (const e of events) evByDate.set(e.date, (evByDate.get(e.date) ?? 0) + 1);
   const touch = useRef<{ x: number; y: number } | null>(null);
   const isCurrentMonth = today.slice(0, 7) === toISODate(month).slice(0, 7);
 
@@ -65,6 +69,7 @@ export function MonthCalendar({ month, dir, onMonth, onToday, games, selected, o
           if (d === null) return <span key={i} className="h-12" />;
           const iso = toISODate(new Date(y, m, d));
           const gs = byDate.get(iso) ?? [];
+          const evs = Math.min(2, evByDate.get(iso) ?? 0);
           const isSel = iso === selected;
           const isToday = iso === today;
           return (
@@ -81,7 +86,7 @@ export function MonthCalendar({ month, dir, onMonth, onToday, games, selected, o
               )}
             >
               {d}
-              {gs.length > 0 && (
+              {gs.length + evs > 0 && (
                 <span className="absolute bottom-1.5 flex gap-0.5">
                   {gs.slice(0, 3).map((g) => (
                     <i
@@ -91,6 +96,9 @@ export function MonthCalendar({ month, dir, onMonth, onToday, games, selected, o
                         g.status === 'finished' ? (outcomeOf(g) === 'W' ? 'bg-ok' : 'bg-ink-muted') : isSel ? 'bg-on-accent' : 'bg-brand',
                       )}
                     />
+                  ))}
+                  {Array.from({ length: evs }, (_, k) => (
+                    <i key={`e${k}`} className={cx('h-1.5 w-1.5 rounded-sm', isSel ? 'bg-on-accent/70' : 'bg-accent-light')} />
                   ))}
                 </span>
               )}
@@ -103,6 +111,7 @@ export function MonthCalendar({ month, dir, onMonth, onToday, games, selected, o
           <span className="flex items-center gap-1.5"><i className="h-1.5 w-1.5 rounded-full bg-brand" />In programma</span>
           <span className="flex items-center gap-1.5"><i className="h-1.5 w-1.5 rounded-full bg-ok" />Vinta</span>
           <span className="flex items-center gap-1.5"><i className="h-1.5 w-1.5 rounded-full bg-ink-muted" />Persa</span>
+          {events.length > 0 && <span className="flex items-center gap-1.5"><i className="h-1.5 w-1.5 rounded-sm bg-accent-light" />Allenamenti</span>}
         </div>
         {!isCurrentMonth && (
           <button onClick={onToday} className="h-8 rounded-full px-3 font-bold text-accent-light active:scale-95">

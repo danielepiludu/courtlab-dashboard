@@ -186,6 +186,36 @@ export interface RpeEntry {
   updatedAt: number;
 }
 
+/** Impegno dall'orario settimanale della società (allenamento di palestra o tecnico). */
+export interface ScheduleEvent {
+  id?: number;
+  /** squadra dell'app a cui vanno le sedute RPE */
+  teamId: number;
+  /** lunedì della settimana dell'orario (un orario ricaricato sostituisce la sua settimana) */
+  week: string;
+  /** YYYY-MM-DD */
+  date: string;
+  /** HH:MM */
+  start: string;
+  end: string;
+  /** riga dell'orario, es. "U17 ECC" */
+  group: string;
+  kind: 'palestra' | 'tecnico';
+  venue: string;
+  /** dettaglio dall'orario, es. "GR2 15.30/16.15 · GR1 16.15/17.00" */
+  detail: string;
+  /** durata della seduta RPE (gruppi Rosso/Blu: quella del singolo gruppo) */
+  minutes: number;
+  /** promemoria RPE alla fine */
+  rpe: boolean;
+  /** seduta RPE creata dal promemoria */
+  sessionId?: number;
+  /** promemoria gestito (RPE mandato o ignorato) */
+  done?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
 /** Rilevazione antropometrica (una data, più atleti). */
 export interface MeasureSession {
   id?: number;

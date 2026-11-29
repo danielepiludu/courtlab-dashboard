@@ -1,5 +1,5 @@
 import Dexie, { type Table, type Transaction } from 'dexie';
-import { type AthleteMeasures, type Game, type GameReport, type MeasureSession, type Player, type ReportPlayer, type RpeEntry, type Team, type TrainingSession } from './types';
+import { type AthleteMeasures, type Game, type GameReport, type MeasureSession, type Player, type ReportPlayer, type RpeEntry, type ScheduleEvent, type Team, type TrainingSession } from './types';
 import { DEFAULT_TEAM } from '@/config';
 import { measureId, newId, notifyLocalChange, rpeId } from './ids';
 
@@ -16,7 +16,7 @@ export function defaultTeam(): Team {
 }
 
 /** Tabelle sincronizzate tra i dispositivi (kv resta locale). */
-export const SYNC_KINDS = ['teams', 'players', 'games', 'reports', 'sessions', 'rpe', 'msessions', 'measures'] as const;
+export const SYNC_KINDS = ['teams', 'players', 'games', 'reports', 'sessions', 'rpe', 'msessions', 'measures', 'events'] as const;
 export type SyncKind = (typeof SYNC_KINDS)[number];
 
 export class AppDB extends Dexie {
@@ -29,6 +29,7 @@ export class AppDB extends Dexie {
   rpe!: Table<RpeEntry, number>;
   msessions!: Table<MeasureSession, number>;
   measures!: Table<AthleteMeasures, number>;
+  events!: Table<ScheduleEvent, number>;
 
   constructor() {
     super('donbosco-basket-monitor');
@@ -112,6 +113,20 @@ export class AppDB extends Dexie {
       rpe: '++id, teamId, sessionId, playerId, &[sessionId+playerId]',
       msessions: '++id, teamId, date',
       measures: '++id, teamId, sessionId, playerId, &[sessionId+playerId]',
+    });
+
+    // v7: impegni dall'orario settimanale della società
+    this.version(7).stores({
+      teams: '++id, createdAt',
+      players: '++id, teamId, name, number, role, status',
+      games: '++id, teamId, date, status',
+      kv: 'key',
+      reports: 'gameId, teamId',
+      sessions: '++id, teamId, date',
+      rpe: '++id, teamId, sessionId, playerId, &[sessionId+playerId]',
+      msessions: '++id, teamId, date',
+      measures: '++id, teamId, sessionId, playerId, &[sessionId+playerId]',
+      events: '++id, teamId, date, week',
     });
 
     // Id per i nuovi elementi e segnalazione delle modifiche (per la sincronizzazione)
