@@ -19,6 +19,7 @@ import { useLive } from '@/store/live';
 import { toast } from '@/store/feedback';
 import { SPLASH_MIN_MS } from '@/config';
 import { initSync } from '@/cloud/sync';
+import { useReminderAlarm } from '@/features/schedule/useReminderAlarm';
 
 /** Avvio: apre il database, importa eventuali dati legacy e ripristina la squadra attiva. */
 function useBoot() {
@@ -51,6 +52,12 @@ function useBoot() {
   return ready;
 }
 
+/** Avvisi di fine allenamento (dopo l'avvio, con il database pronto). */
+function ReminderAlarm() {
+  useReminderAlarm();
+  return null;
+}
+
 export default function App() {
   const ready = useBoot();
   const [splashGone, setSplashGone] = useState(false);
@@ -67,6 +74,7 @@ export default function App() {
   return (
     <>
       {ready && <ThemeController />}
+      {ready && <ReminderAlarm />}
       {ready &&
         (substrate === 'live' ? (
           <LiveScreen />

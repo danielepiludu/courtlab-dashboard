@@ -130,6 +130,19 @@ Il servizio online è un progetto [Supabase](https://supabase.com) (piano gratui
 
 Sicurezza (regole in `supabase/schema.sql`): gli atleti non hanno accesso alle tabelle, solo a due funzioni — leggere la seduta del proprio link e inviare un RPE valido per un nome in elenco a raccolta aperta. Lo staff vede solo le proprie raccolte. Online vengono pubblicati solo nome della squadra, colori, logo ridotto, data e durata della seduta, nome e numero dei giocatori e gli RPE inviati; tutto il resto resta sul dispositivo.
 
+## Orario settimanale e promemoria RPE
+
+Home → **Calendario → Orario**: si carica il PDF dell'orario della società (griglia con le squadre in riga e i giorni in colonna, quello che arriva su WhatsApp: si salva nel telefono e si sceglie qui). Courtlab legge testo e linee della griglia (`pdf.js`, caricato solo in quel momento), tiene le **mie squadre** e mostra l'anteprima da confermare.
+
+- **Regole per squadra** (*Le mie squadre nell'orario*, salvate sul dispositivo): *Tutti gli allenamenti*, *Solo palestra (GR)*, *Una seduta (scelgo io)* o *Non mia*. Predefinite: U17 ECC = tutti, con promemoria RPE; U17 GOLD = solo palestra; U14 = una seduta, preselezionata quella di 2 ore (le altre restano da spuntare).
+- **Palestra**: righe GR1/GR2 (o GR 1, PF) dello stesso giorno, consecutive o sovrapposte, diventano un solo impegno dall'inizio del primo gruppo alla fine dell'ultimo. Gruppi in giorni diversi restano impegni separati.
+- **Tecnico**: BK, Rosso/Blu o solo orario. Rosso e Blu consecutivi = un impegno; la seduta RPE dura quanto un gruppo (es. 75′). Le partite ("Prato - DB 18.00") e le righe IND non vengono inserite.
+- **Sovrapposizioni**: impegni di squadre diverse allo stesso orario sono segnalati in giallo nell'anteprima.
+- Ricaricando la stessa settimana l'orario viene aggiornato (gli RPE già mandati restano segnati).
+- **Promemoria RPE** (solo tecnici con RPE): all'ora di fine compare *Manda l'RPE* in Home e nella tab RPE (con vibrazione e, se permessa, notifica del telefono quando l'app è aperta o in background). *Manda* crea la seduta di quel giorno (durata dall'orario) e la apre: lì *Crea link per gli atleti* manda il messaggio al gruppo. La ✕ lo segna come già fatto.
+- **Calendario del telefono**: dopo il salvataggio, *Calendario* esporta un file `.ics` con tutti gli impegni e un avviso all'ora di fine degli allenamenti con RPE: arriva anche ad app chiusa.
+- Codice: `src/features/schedule/` (`parse.ts` funzioni pure con test, `pdfExtract.ts`, `scheduleRepo.ts`). Dati nella tabella `events` (Dexie v7), inclusi in backup e sincronizzazione. **Dopo l'aggiornamento va rieseguito `supabase/schema.sql`**: d'ora in poi i nuovi tipi di dati non richiedono più di rieseguirlo; finché non lo si fa, il resto si sincronizza normalmente e gli impegni restano in attesa.
+
 ## Antropometria e test fisici
 
 Tab **Giocatori → Misure** (le misure dello staff; *Rosa* resta l'elenco dei giocatori):

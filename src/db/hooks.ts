@@ -88,3 +88,12 @@ export function useMeasures(): import('./types').AthleteMeasures[] | undefined {
   const id = useActiveTeamId();
   return useLiveQuery(async () => (id == null ? [] : db.measures.where('teamId').equals(id).toArray()), [id]);
 }
+
+/** Impegni dall'orario settimanale della squadra attiva (in ordine di data e ora). */
+export function useScheduleEvents(): import('./types').ScheduleEvent[] | undefined {
+  const id = useActiveTeamId();
+  return useLiveQuery(
+    async () => (id == null ? [] : (await db.events.where('teamId').equals(id).toArray()).sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start))),
+    [id],
+  );
+}

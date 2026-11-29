@@ -46,6 +46,8 @@ interface RemoteRow {
 }
 
 const STATE_KEY = SYNC_STATE_KEY;
+/** tipi che il database online non accetta ancora (schema.sql da rieseguire) */
+const blockedKinds = new Set<SyncKind>();
 const OVERLAP_MS = 60_000;
 const PAGE = 500;
 const MAX_BATCH_CHARS = 900_000;
@@ -147,12 +149,25 @@ async function push(state: SyncState): Promise<{ sent: number; rejected: number 
   }
 
   // a gruppi, per non superare la dimensione massima di una richiesta (foto e loghi pesano)
+  // un gruppo per tipo: se il database online non conosce ancora un tipo nuovo, gli altri si sincronizzano lo stesso
   let accepted = 0;
+  let skipped = 0;
+  blockedKinds.clear();
   let batch: typeof rows = [];
   let size = 0;
   const flush = async () => {
     if (!batch.length) return;
-    accepted += (await rest<number>('rpc/sync_push', { method: 'POST', body: JSON.stringify({ p_rows: batch }) })) ?? 0;
+    try {
+      accepted += (await rest<number>('rpc/sync_push', { method: 'POST', body: JSON.stringify({ p_rows: batch }) })) ?? 0;
+    } catch (e) {
+      if (!/sync_records_kind_check/.test(e instanceof Error ? e.message : String(e))) throw e;
+      // restano da inviare (impronte invariate): ripartiranno dopo l'aggiornamento di schema.sql
+      blockedKinds.add(batch[0].kind);
+      skipped += batch.length;
+      batch = [];
+      size = 0;
+      return;
+    }
     for (const r of batch) {
       const kind = r.kind;
       state.hashes[kind] ??= {};
@@ -167,12 +182,12 @@ async function push(state: SyncState): Promise<{ sent: number; rejected: number 
   };
   for (const r of rows) {
     const len = JSON.stringify(r).length;
-    if (size + len > MAX_BATCH_CHARS) await flush();
+    if (size + len > MAX_BATCH_CHARS || (batch.length && batch[0].kind !== r.kind)) await flush();
     batch.push(r);
     size += len;
   }
   await flush();
-  return { sent: rows.length, rejected: rows.length - accepted };
+  return { sent: rows.length - skipped, rejected: rows.length - skipped - accepted };
 }
 
 // ── download ──
@@ -315,7 +330,8 @@ async function runOnce(): Promise<void> {
       set({ firstRun: false });
       toast('Dati sincronizzati con Courtlab Cloud', 'success', 3000);
     }
-    set({ phase: 'idle', lastSync: Date.now() });
+    if (blockedKinds.size) set({ phase: 'error', lastSync: Date.now(), error: 'Aggiorna il database online: riesegui schema.sql nel SQL Editor di Supabase (gli impegni dell\'orario non si sincronizzano ancora)' });
+    else set({ phase: 'idle', lastSync: Date.now() });
   } catch (e) {
     const offline = !(navigator as Navigator).onLine;
     set({ phase: offline ? 'offline' : 'error', error: message(e) });

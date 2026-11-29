@@ -6,7 +6,9 @@ import { Segmented } from '@/components/ui/Chip';
 import { Num } from '@/components/ui/Num';
 import { Sheet } from '@/components/ui/Sheet';
 import { EmptyState, SectionTitle } from '@/components/ui/misc';
-import { useActiveTeam, usePlayers, useRpeEntries, useSessions } from '@/db/hooks';
+import { useActiveTeam, usePlayers, useRpeEntries, useScheduleEvents, useSessions } from '@/db/hooks';
+import { useUI } from '@/store/ui';
+import { RpeReminders } from '@/features/schedule/ScheduleWidgets';
 import { newSession, saveSession, toLoadEntries } from '@/db/rpeRepo';
 import { SESSION_TYPE_LABEL, type Player, type Team, type TrainingSession } from '@/db/types';
 import { useCloud } from '@/cloud/client';
@@ -159,6 +161,18 @@ export function RpeScreen() {
   const allPlayers = usePlayers();
   const players = useMemo(() => allPlayers ?? [], [allPlayers]);
   const [view, setView] = useState<'sessions' | 'analysis'>('sessions');
+  const events = useScheduleEvents();
+  // seduta da aprire richiesta da fuori (promemoria "Manda RPE")
+  const pendingId = useUI((s) => s.rpeSessionId);
+  const clearPending = useUI((s) => s.clearRpeSession);
+  useEffect(() => {
+    if (pendingId == null || !sessions) return;
+    const s = sessions.find((x) => x.id === pendingId);
+    if (!s) return;
+    setView('sessions');
+    setOpen(s);
+    clearPending();
+  }, [pendingId, sessions, clearPending]);
   const [open, setOpen] = useState<TrainingSession | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [exportFor, setExportFor] = useState<{ id?: number } | null>(null);
@@ -231,6 +245,9 @@ export function RpeScreen() {
 
         {view === 'sessions' ? (
           <>
+            <div className="mt-3">
+              <RpeReminders events={events} readOnly={readOnly} />
+            </div>
             {sessions === undefined ? null : !sessions.length ? (
               <div className="mt-4">
                 <EmptyState
