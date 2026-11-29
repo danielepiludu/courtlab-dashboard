@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarPlus, Check, FileUp, TriangleAlert } from 'lucide-react';
+import { BellRing, CalendarPlus, Check, FileUp, TriangleAlert } from 'lucide-react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { Sheet } from '@/components/ui/Sheet';
 import { Button } from '@/components/ui/Button';
 import { db } from '@/db/db';
@@ -110,6 +111,14 @@ export function ScheduleImportSheet({ open, onClose, teamId }: { open: boolean; 
     if (r === 'downloaded') toast('File del calendario salvato: aprilo per aggiungere gli impegni', 'success', 4000);
   };
 
+  // promemoria RPE da oggi in poi (per chi ha già aggiunto gli allenamenti al calendario)
+  const upcoming = useLiveQuery(async () => (open ? (await db.events.where('teamId').equals(teamId).toArray()).filter((e) => e.rpe && e.date >= todayISO()) : []), [open, teamId]) ?? [];
+  const exportReminders = async () => {
+    const evs = [...upcoming].sort((a, b) => a.date.localeCompare(b.date) || a.end.localeCompare(b.end));
+    const r = await deliverFile(new Blob([eventsToIcs(evs, { onlyReminders: true })], { type: 'text/calendar' }), `promemoria-rpe-${todayISO()}.ics`, 'share');
+    if (r === 'downloaded') toast('File dei promemoria salvato: aprilo per aggiungerli al calendario', 'success', 4000);
+  };
+
   const week = grid ? `${dayLabel(grid.dates[0]!)} – ${dayLabel(grid.dates[6]!)}` : '';
 
   return (
@@ -159,13 +168,24 @@ export function ScheduleImportSheet({ open, onClose, teamId }: { open: boolean; 
           <p className="mt-2 text-[14px] leading-snug text-ink-muted">
             Li trovi nel calendario della Home. A fine di ogni allenamento tecnico con l'RPE, Courtlab ti ricorda di mandarlo.
             <br />
-            Con <b className="text-ink">Calendario</b> li aggiungi anche al calendario del telefono, con un avviso all'ora di fine: arriva anche ad app chiusa.
+            Con <b className="text-ink">Calendario</b> li aggiungi al calendario del telefono, con un evento «Manda RPE» all'ora di fine di ogni allenamento tecnico e il suo avviso: arriva anche ad app chiusa.
           </p>
         </div>
       ) : !grid ? (
         <div className="py-2 text-[14px] leading-relaxed text-ink-muted">
           <p>Carica il PDF dell'orario della settimana (quello che arriva su WhatsApp: salvalo nel telefono, poi sceglilo qui).</p>
           <p className="mt-2">Courtlab legge la griglia, tiene solo le tue squadre e ti mostra gli impegni da confermare. Se ricarichi la stessa settimana, l'orario viene aggiornato.</p>
+          {upcoming.length > 0 && (
+            <div className="mt-4 rounded-2xl bg-surface p-3">
+              <b className="block text-[15px] text-ink">Promemoria RPE nel calendario</b>
+              <p className="mt-1 text-[13px] leading-snug">
+                {upcoming.length} {upcoming.length === 1 ? 'evento' : 'eventi'} «Manda RPE» all'ora di fine degli allenamenti tecnici, con avviso. Solo i promemoria: gli allenamenti già aggiunti non si duplicano.
+              </p>
+              <Button className="mt-2 w-full" icon={<BellRing size={18} />} onClick={() => void exportReminders()}>
+                Aggiungi i promemoria
+              </Button>
+            </div>
+          )}
         </div>
       ) : (
         <>

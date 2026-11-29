@@ -108,15 +108,31 @@ describe('orario settimanale: impegni con le mie regole', () => {
 
 describe('calendario del telefono (.ics)', () => {
   const ev = (p: Partial<ScheduleEvent>): ScheduleEvent => ({ teamId: 1, week: '2026-11-30', date: '2026-12-01', start: '18:15', end: '20:00', group: 'U17 ECC', kind: 'tecnico', venue: 'Campo 1', detail: '18.15/20.00', minutes: 105, rpe: true, createdAt: 0, updatedAt: 0, ...p });
-  const ics = eventsToIcs([ev({}), ev({ kind: 'palestra', rpe: false, start: '15:30', end: '17:00', detail: 'GR1, GR2' })]);
-  it('eventi con orario locale e avviso a fine allenamento solo per i tecnici con RPE', () => {
+  const both = [ev({}), ev({ kind: 'palestra', rpe: false, start: '15:30', end: '17:00', detail: 'GR1, GR2' })];
+  const ics = eventsToIcs(both);
+  const events = (s: string) => s.split('BEGIN:VEVENT').slice(1);
+  it('allenamenti con orario locale e un evento "Manda RPE" a fine allenamento con avviso', () => {
+    expect(events(ics)).toHaveLength(3);
     expect(ics).toContain('DTSTART:20261201T181500');
-    expect(ics).toContain('DTEND:20261201T200000');
     expect(ics).toContain('SUMMARY:U17 ECC · Allenamento');
     expect(ics).toContain('LOCATION:Campo 1');
-    expect(ics.match(/BEGIN:VALARM/g)).toHaveLength(1);
-    expect(ics).toContain('TRIGGER;RELATED=END:PT0M');
     expect(ics).toContain('DESCRIPTION:GR1\\, GR2');
-    expect(ics.split('\r\n').filter((l) => l === 'BEGIN:VEVENT')).toHaveLength(2);
+    const rpe = events(ics).find((e) => e.includes('SUMMARY:Manda RPE · U17 ECC'))!;
+    expect(rpe).toContain('DTSTART:20261201T200000');
+    expect(rpe).toContain('DTEND:20261201T201000');
+    expect(rpe).toContain('TRIGGER:PT0M');
+    expect(ics.match(/BEGIN:VALARM/g)).toHaveLength(1);
+    expect(ics).not.toContain('RELATED=END');
+  });
+  it('solo promemoria: niente allenamenti (già nel calendario)', () => {
+    const only = eventsToIcs(both, { onlyReminders: true });
+    expect(events(only)).toHaveLength(1);
+    expect(only).toContain('SUMMARY:Manda RPE · U17 ECC');
+    expect(only).not.toContain('U17 ECC · Allenamento');
+  });
+  it('allenamento che finisce a mezzanotte: il promemoria non passa al giorno dopo', () => {
+    const late = eventsToIcs([ev({ start: '22:30', end: '23:55' })], { onlyReminders: true });
+    expect(late).toContain('DTSTART:20261201T235500');
+    expect(late).toContain('DTEND:20261201T235500');
   });
 });

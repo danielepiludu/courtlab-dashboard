@@ -140,7 +140,7 @@ Home → **Calendario → Orario**: si carica il PDF dell'orario della società 
 - **Sovrapposizioni**: impegni di squadre diverse allo stesso orario sono segnalati in giallo nell'anteprima.
 - Ricaricando la stessa settimana l'orario viene aggiornato (gli RPE già mandati restano segnati).
 - **Promemoria RPE** (solo tecnici con RPE): all'ora di fine compare *Manda l'RPE* in Home e nella tab RPE (con vibrazione e, se permessa, notifica del telefono quando l'app è aperta o in background). *Manda* crea la seduta di quel giorno (durata dall'orario) e la apre: lì *Crea link per gli atleti* manda il messaggio al gruppo. La ✕ lo segna come già fatto.
-- **Calendario del telefono**: dopo il salvataggio, *Calendario* esporta un file `.ics` con tutti gli impegni e un avviso all'ora di fine degli allenamenti con RPE: arriva anche ad app chiusa.
+- **Calendario del telefono**: dopo il salvataggio, *Calendario* esporta un file `.ics` con tutti gli impegni e, per ogni allenamento con RPE, un evento «Manda RPE» all'ora di fine con avviso all'ora dell'evento (il tipo di avviso che tutti i calendari leggono): arriva anche ad app chiusa. Riaprendo *Orario*, *Aggiungi i promemoria* esporta solo questi eventi (da oggi in poi), senza duplicare gli allenamenti già aggiunti.
 - Codice: `src/features/schedule/` (`parse.ts` funzioni pure con test, `pdfExtract.ts`, `scheduleRepo.ts`). Dati nella tabella `events` (Dexie v7), inclusi in backup e sincronizzazione. **Dopo l'aggiornamento va rieseguito `supabase/schema.sql`**: d'ora in poi i nuovi tipi di dati non richiedono più di rieseguirlo; finché non lo si fa, il resto si sincronizza normalmente e gli impegni restano in attesa.
 
 ## Antropometria e test fisici
