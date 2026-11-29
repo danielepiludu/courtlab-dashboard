@@ -52,7 +52,9 @@ export type LiveEvent =
   | { t: number; type: 'period_start'; period: number }
   | { t: number; type: 'period_end'; period: number }
   | { t: number; type: 'sub'; out: number[]; in: number[] }
-  | { t: number; type: 'adjust'; deltaMs: number };
+  | { t: number; type: 'adjust'; deltaMs: number }
+  /** punteggio corretto a mano */
+  | { t: number; type: 'score_set'; us: number; them: number };
 
 export interface LiveState {
   v: 1;
@@ -337,6 +339,19 @@ export function addScore(s: LiveState, side: 'us' | 'them', pts: 1 | 2 | 3, now:
     them: s.them + (side === 'them' ? pts : 0),
     scoreLog: [...s.scoreLog, { side, pts, t: now, period: s.period }],
   };
+}
+
+/**
+ * Correzione manuale del punteggio (es. canestro segnato alla squadra sbagliata).
+ * Lo storico per "Annulla ultimo punteggio" riparte da qui: annullare un canestro
+ * precedente toglierebbe punti dal valore appena corretto.
+ */
+export function setScore(s: LiveState, us: number, them: number, now: number): LiveState {
+  const clean = (n: number) => Math.max(0, Math.min(999, Math.round(Number.isFinite(n) ? n : 0)));
+  const u = clean(us);
+  const t = clean(them);
+  if (u === s.us && t === s.them) return s;
+  return { ...s, us: u, them: t, scoreLog: [], events: [...s.events, { t: now, type: 'score_set', us: u, them: t }] };
 }
 
 export function undoScore(s: LiveState): LiveState {

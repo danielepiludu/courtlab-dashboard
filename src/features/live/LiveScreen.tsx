@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { ArrowLeftRight, EllipsisVertical, Expand, FastForward, LogOut, Pause, Play, Rewind, RotateCcw, RotateCw, Square, X } from 'lucide-react';
+import { ArrowLeftRight, EllipsisVertical, Expand, FastForward, LogOut, Minus, Pause, Pencil, Play, Plus, Rewind, RotateCcw, RotateCw, Square, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Sheet } from '@/components/ui/Sheet';
 import { Num } from '@/components/ui/Num';
@@ -19,7 +19,7 @@ import { Court } from './Court';
 import { BenchCard, CourtCard, IntLegend, shortName, type Trend } from './PlayerCards';
 import { CARD_H, CARD_W, SLOTS_M, computeView, type CourtView } from './courtGeometry';
 import { IntDebugSheet } from './IntDebugSheet';
-import { addScore, adjustClock, intNow, mmss, periodLabel, periodLength, periodOver, restMs, settle, substitute, toggleClock, undoScore } from './liveModel';
+import { addScore, adjustClock, intNow, mmss, periodLabel, periodLength, periodOver, restMs, setScore, settle, substitute, toggleClock, undoScore } from './liveModel';
 const ADJUST_MS = 5000;
 
 /** Animazione dei cambi (FLIP con "fantasmi" sopra a tutto, così nulla viene tagliato dagli scroll). */
@@ -89,36 +89,65 @@ interface Pop {
 let popId = 1;
 
 /** Punteggio con +1/+2/+3 sotto e animazioni quando si segna (o si annulla). */
-function ScoreBlock({ label, score, logo, accent, onAdd }: { label: ReactNode; score: number; logo?: ReactNode; accent: boolean; onAdd: (n: 1 | 2 | 3) => void }) {
+function ScoreBlock({ label, score, logo, accent, onAdd, onEdit, fixedAt }: { label: ReactNode; score: number; logo?: ReactNode; accent: boolean; onAdd: (n: 1 | 2 | 3) => void; onEdit: () => void; fixedAt: number }) {
   const prev = useRef(score);
+  const lastFix = useRef(fixedAt);
+  const hold = useRef<number | null>(null);
+  const stopHold = () => {
+    if (hold.current) clearTimeout(hold.current);
+    hold.current = null;
+  };
   const [pops, setPops] = useState<Pop[]>([]);
   const [flash, setFlash] = useState(0);
   useEffect(() => {
     const diff = score - prev.current;
     prev.current = score;
+    // correzione manuale: niente "+N" animato
+    if (fixedAt !== lastFix.current) {
+      lastFix.current = fixedAt;
+      return;
+    }
     if (!diff) return;
     const id = popId++;
     setPops((p) => [...p, { id, diff }]);
     if (diff > 0) setFlash(id);
     const t = setTimeout(() => setPops((p) => p.filter((x) => x.id !== id)), 1300);
     return () => clearTimeout(t);
-  }, [score]);
+  }, [score, fixedAt]);
 
   return (
-    <div className="flex min-w-0 flex-col items-center gap-1">
+    <div className="flex min-w-0 flex-col items-center gap-1 tab:gap-2">
       <div className="flex max-w-full items-center gap-2">
         {logo}
-        <span className="max-w-[90px] truncate text-[11px] font-bold uppercase tracking-wider text-ink-muted [@media(max-width:820px)]:hidden">{label}</span>
-        <span className="relative inline-grid place-items-center">
+        <span className="max-w-[90px] truncate text-[11px] font-bold uppercase tracking-wider text-ink-muted [@media(max-width:1199px)]:hidden">{label}</span>
+        <span
+          role="button"
+          tabIndex={0}
+          aria-label={`Punteggio ${score}: tieni premuto per correggerlo`}
+          className="relative inline-grid cursor-pointer select-none place-items-center rounded-xl px-1 outline-none [-webkit-touch-callout:none] focus-visible:ring-2 focus-visible:ring-accent"
+          onPointerDown={() => {
+            stopHold();
+            hold.current = window.setTimeout(() => {
+              hold.current = null;
+              haptic.heavy();
+              onEdit();
+            }, 550);
+          }}
+          onPointerUp={stopHold}
+          onPointerLeave={stopHold}
+          onPointerCancel={stopHold}
+          onContextMenu={(e) => e.preventDefault()}
+          onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onEdit())}
+        >
           {/* onda luminosa dietro al numero */}
-          {flash > 0 && <span key={flash} className={cx('score-ring pointer-events-none absolute inset-[-10px] rounded-full', accent ? 'bg-brand/50' : 'bg-white/30')} />}
-          <span key={score} className="score-roll pointer-events-none relative">
-            <Num value={score} className="text-[38px] [@media(max-width:760px)]:text-[32px] [@media(min-height:600px)]:text-[48px]" />
+          {flash > 0 && <span key={`f${flash}`} className={cx('score-ring pointer-events-none absolute inset-[-10px] rounded-full', accent ? 'bg-brand/50' : 'bg-white/30')} />}
+          <span key={`s${score}`} className="score-roll pointer-events-none relative">
+            <Num value={score} className="text-[38px] [@media(max-width:760px)]:text-[32px] [@media(min-height:600px)]:text-[48px] tab:!text-[60px]" />
           </span>
           {/* +N / −N che sale accanto al punteggio */}
           {pops.map((p) => (
             <span
-              key={p.id}
+              key={`p${p.id}`}
               className={cx(
                 'score-pop pointer-events-none absolute left-full top-1/2 ml-1 whitespace-nowrap font-display font-extrabold leading-none',
                 p.diff < 0 ? 'text-[18px] text-ink-muted' : p.diff >= 3 ? 'text-[28px]' : 'text-[24px]',
@@ -137,7 +166,7 @@ function ScoreBlock({ label, score, logo, accent, onAdd }: { label: ReactNode; s
           ))}
         </span>
       </div>
-      <div className="relative z-10 flex gap-1">
+      <div className="relative z-10 flex gap-1 tab:gap-1.5">
         {([1, 2, 3] as const).map((n) => (
           <button
             key={n}
@@ -145,7 +174,7 @@ function ScoreBlock({ label, score, logo, accent, onAdd }: { label: ReactNode; s
               haptic.select();
               onAdd(n);
             }}
-            className="h-11 w-12 rounded-xl border border-white/10 bg-white/[.07] font-display text-[17px] font-bold transition active:scale-90 active:bg-white/20 [@media(max-width:760px)]:w-10 [@media(max-width:760px)]:text-[16px]"
+            className="h-11 w-12 rounded-xl border border-white/10 bg-white/[.07] font-display text-[17px] font-bold transition active:scale-90 active:bg-white/20 [@media(max-width:760px)]:w-10 [@media(max-width:760px)]:text-[16px] tab:h-16 tab:w-[60px] tab:rounded-2xl tab:text-[23px]"
           >
             +{n}
           </button>
@@ -155,13 +184,67 @@ function ScoreBlock({ label, score, logo, accent, onAdd }: { label: ReactNode; s
   );
 }
 
+/** Correzione del punteggio: si scrive il numero giusto (o si usano − e +). */
+function ScoreEditSheet({ open, us, them, usLabel, themLabel, onClose, onSave }: { open: boolean; us: number; them: number; usLabel: string; themLabel: string; onClose: () => void; onSave: (us: number, them: number) => void }) {
+  const [a, setA] = useState('');
+  const [b, setB] = useState('');
+  useEffect(() => {
+    if (open) {
+      setA(String(us));
+      setB(String(them));
+    }
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const num = (x: string) => Math.max(0, Math.min(999, Number(x) || 0));
+  const field = (label: string, value: string, set: (v: string) => void) => (
+    <div className="min-w-0 flex-1 text-center">
+      <div className="mb-2 truncate text-[13px] font-bold uppercase tracking-wider text-ink-muted">{label}</div>
+      <div className="flex items-center justify-center gap-2">
+        <button type="button" aria-label={`Togli un punto a ${label}`} onClick={() => (haptic.tap(), set(String(Math.max(0, num(value) - 1))))} className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-white/[.07] active:scale-90">
+          <Minus size={22} />
+        </button>
+        <input
+          className="input h-16 w-24 text-center font-display text-[34px] font-bold tabular"
+          inputMode="numeric"
+          aria-label={`Punteggio ${label}`}
+          value={value}
+          onFocus={(e) => e.target.select()}
+          onChange={(e) => set(e.target.value.replace(/\D/g, '').slice(0, 3))}
+        />
+        <button type="button" aria-label={`Aggiungi un punto a ${label}`} onClick={() => (haptic.tap(), set(String(num(value) + 1)))} className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-white/[.07] active:scale-90">
+          <Plus size={22} />
+        </button>
+      </div>
+    </div>
+  );
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      elevated
+      title="Correggi punteggio"
+      subtitle={`Ora: ${us}–${them}`}
+      footer={
+        <Button variant="primary" size="lg" className="w-full" onClick={() => onSave(num(a), num(b))}>
+          Salva {num(a)}–{num(b)}
+        </Button>
+      }
+    >
+      <div className="flex items-start gap-4 py-2">
+        {field(usLabel, a, setA)}
+        {field(themLabel, b, setB)}
+      </div>
+      <p className="mt-3 text-center text-[12px] text-ink-faint">Dopo la correzione, «Annulla ultimo punteggio» riparte dai canestri successivi.</p>
+    </Sheet>
+  );
+}
+
 function AdjustButton({ dir, disabled, onClick }: { dir: 1 | -1; disabled: boolean; onClick: () => void }) {
   return (
     <button
       disabled={disabled}
       onClick={onClick}
       aria-label={dir > 0 ? 'Avanti di 5 secondi' : 'Indietro di 5 secondi'}
-      className="flex h-11 min-w-[54px] items-center justify-center gap-1 rounded-xl border border-white/10 bg-white/[.07] px-2 font-display text-[15px] font-bold transition active:scale-90 active:bg-white/20 disabled:opacity-30"
+      className="flex h-11 min-w-[54px] items-center justify-center gap-1 rounded-xl border border-white/10 bg-white/[.07] px-2 font-display text-[15px] font-bold transition active:scale-90 active:bg-white/20 disabled:opacity-30 tab:h-14 tab:min-w-[72px] tab:text-[17px]"
     >
       {dir < 0 && <Rewind size={15} fill="currentColor" />}
       5s
@@ -184,6 +267,7 @@ export function LiveScreen() {
   const [selOn, setSelOn] = useState<number[]>([]);
   const [selBench, setSelBench] = useState<number[]>([]);
   const [menu, setMenu] = useState(false);
+  const [scoreEdit, setScoreEdit] = useState(false);
   const [isFs, setIsFs] = useState(() => !!document.fullscreenElement);
   const [debug, setDebug] = useState(false);
   const pressTimer = useRef<number | null>(null);
@@ -220,6 +304,8 @@ export function LiveScreen() {
   }, [live?.running, v?.running]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!live || !v) return null;
+  // ultima correzione manuale del punteggio (per non animare il cambio come un canestro)
+  const lastFix = v.events.reduce((t, e) => (e.type === 'score_set' ? e.t : t), 0);
 
   const trendOf = (id: number): Trend => {
     if (!v.started) return 'idle';
@@ -304,7 +390,7 @@ export function LiveScreen() {
 
       {/* ---------- Header ---------- */}
       <header
-        className="flex h-[96px] shrink-0 items-center gap-3 [@media(max-width:760px)]:gap-1.5 border-b border-white/5 bg-bar px-3 shadow-[0_10px_30px_-18px_rgba(0,0,0,.9)] [@media(min-height:600px)]:h-[116px] [@media(min-height:600px)]:px-5"
+        className="flex h-[96px] shrink-0 items-center gap-3 [@media(max-width:760px)]:gap-1.5 border-b border-white/5 bg-bar px-3 shadow-[0_10px_30px_-18px_rgba(0,0,0,.9)] [@media(min-height:600px)]:h-[116px] [@media(min-height:600px)]:px-5 tab:!h-[150px] tab:gap-3"
         style={{ paddingLeft: 'max(12px, env(safe-area-inset-left))', paddingRight: 'max(12px, env(safe-area-inset-right))' }}
       >
         {/* Periodo + cronometro + ±5 s + Start/Stop. Tenendo premuto il cronometro si apre la vista debug INT. */}
@@ -341,10 +427,10 @@ export function LiveScreen() {
                 )}
                 style={v.running ? { textShadow: '0 0 18px rgba(255,255,255,.35)' } : undefined}
               >
-                <Num value={mmss(v.remainingMs, 'ceil')} className="text-[38px] [@media(max-width:760px)]:text-[32px] [@media(min-height:600px)]:text-[52px]" />
+                <Num value={mmss(v.remainingMs, 'ceil')} className="text-[38px] [@media(max-width:760px)]:text-[32px] [@media(min-height:600px)]:text-[52px] tab:!text-[54px]" />
               </span>
             </div>
-            <div className="flex gap-1.5">
+            <div className="flex gap-1.5 tab:gap-2">
               <AdjustButton dir={-1} disabled={!v.started || v.remainingMs >= len} onClick={() => adjust(-1)} />
               <AdjustButton dir={1} disabled={!v.started || v.remainingMs <= 0} onClick={() => adjust(1)} />
             </div>
@@ -352,18 +438,18 @@ export function LiveScreen() {
           <button
             onClick={toggle}
             className={cx(
-              'flex h-[72px] min-w-[80px] flex-col items-center justify-center rounded-2xl px-3 [@media(max-width:760px)]:min-w-[60px] [@media(max-width:760px)]:px-2 font-display text-[15px] font-bold leading-none transition active:scale-95 [@media(min-height:600px)]:h-[84px] [@media(min-height:600px)]:min-w-[100px]',
+              'flex h-[72px] min-w-[80px] flex-col items-center justify-center rounded-2xl px-3 [@media(max-width:760px)]:min-w-[60px] [@media(max-width:760px)]:px-2 font-display text-[15px] font-bold leading-none transition active:scale-95 [@media(min-height:600px)]:h-[84px] [@media(min-height:600px)]:min-w-[100px] tab:!h-[122px] tab:!min-w-[140px] tab:rounded-3xl tab:px-5 tab:text-[21px]',
               v.running ? 'border border-white/15 bg-surface-3 text-ink' : over ? 'bg-brand text-on-brand shadow-brand' : 'bg-accent text-on-accent shadow-select',
             )}
           >
-            {v.running ? <Pause size={24} /> : <Play size={24} fill="currentColor" />}
-            <span className="mt-1.5">{startLabel}</span>
+            {v.running ? <Pause size={24} className="tab:h-11 tab:w-11" /> : <Play size={24} fill="currentColor" className="tab:h-11 tab:w-11" />}
+            <span className="mt-1.5 tab:mt-2.5">{startLabel}</span>
           </button>
         </div>
 
         {/* Punteggio */}
-        <div className="flex min-w-0 flex-1 items-center justify-center gap-2 [@media(max-width:760px)]:gap-1 [@media(min-width:900px)]:gap-4">
-          <ScoreBlock label={team?.name} accent score={v.us} logo={<TeamLogo team={team} size={28} />} onAdd={(n) => update((s, t) => addScore(s, 'us', n, t))} />
+        <div className="flex min-w-0 flex-1 items-center justify-center gap-2 [@media(max-width:760px)]:gap-1 [@media(min-width:900px)]:gap-3">
+          <ScoreBlock label={team?.name} accent score={v.us} logo={<TeamLogo team={team} size={28} />} onAdd={(n) => update((s, t) => addScore(s, 'us', n, t))} onEdit={() => setScoreEdit(true)} fixedAt={lastFix} />
           <button
             disabled={!v.scoreLog.length}
             onClick={() => {
@@ -373,28 +459,30 @@ export function LiveScreen() {
               if (last) toast(`Annullato +${last.pts} ${last.side === 'us' ? (team?.name ?? '') : v.opponent}`, 'info', 1800);
             }}
             aria-label="Annulla ultimo punteggio"
-            className="mt-[38px] grid h-11 w-11 shrink-0 place-items-center rounded-xl text-ink-muted transition active:scale-90 disabled:opacity-25 [@media(max-width:760px)]:w-8 [@media(min-height:600px)]:mt-[48px]"
+            className="grid h-11 w-11 shrink-0 place-items-center self-end rounded-xl text-ink-muted transition active:scale-90 disabled:opacity-25 [@media(max-width:760px)]:w-8 tab:mb-1 tab:h-14 tab:w-12"
           >
-            <RotateCcw size={20} />
+            <RotateCcw size={20} className="tab:h-6 tab:w-6" />
           </button>
           <ScoreBlock
             label={v.opponent}
             accent={false}
             score={v.them}
-            logo={<span className="max-w-[86px] truncate text-[12px] font-bold uppercase text-ink-muted [@media(min-width:821px)]:hidden">{v.opponent}</span>}
+            logo={<span className="max-w-[86px] truncate text-[12px] font-bold uppercase text-ink-muted [@media(min-width:1200px)]:hidden">{v.opponent}</span>}
             onAdd={(n) => update((s, t) => addScore(s, 'them', n, t))}
+            onEdit={() => setScoreEdit(true)}
+            fixedAt={lastFix}
           />
         </div>
 
         {/* Menu + Termina */}
         <div className="flex items-center gap-1.5">
-          <button onClick={() => setMenu(true)} aria-label="Menu partita" className="grid h-11 w-11 place-items-center rounded-xl text-ink-muted active:scale-90 [@media(max-width:760px)]:w-8">
+          <button onClick={() => setMenu(true)} aria-label="Menu partita" className="grid h-11 w-11 place-items-center rounded-xl text-ink-muted active:scale-90 [@media(max-width:760px)]:w-8 tab:h-14 tab:w-14">
             <EllipsisVertical size={22} />
           </button>
-          <Button variant="primary" className="h-12 px-3.5 text-[15px] leading-tight [@media(max-width:760px)]:px-2.5 [@media(max-width:760px)]:text-[14px]" icon={<Square size={16} fill="currentColor" />} onClick={terminate}>
+          <Button variant="primary" className="h-12 px-3.5 text-[15px] leading-tight [@media(max-width:760px)]:px-2.5 [@media(max-width:760px)]:text-[14px] tab:h-16 tab:px-4 tab:text-[17px]" icon={<Square size={16} fill="currentColor" />} onClick={terminate}>
             <span className="text-left">
               Termina
-              <br className="[@media(min-width:1000px)]:hidden" /> partita
+              <br className="[@media(min-width:1200px)]:hidden" /> partita
             </span>
           </Button>
         </div>
@@ -487,6 +575,21 @@ export function LiveScreen() {
 
       <IntDebugSheet open={debug} onClose={() => setDebug(false)} v={v} now={now} players={calledPlayers} />
 
+      <ScoreEditSheet
+        open={scoreEdit}
+        us={v.us}
+        them={v.them}
+        usLabel={team?.name ?? 'Noi'}
+        themLabel={v.opponent}
+        onClose={() => setScoreEdit(false)}
+        onSave={(us, them) => {
+          update((s, t) => setScore(s, us, them, t));
+          haptic.confirm();
+          toast(`Punteggio corretto: ${us}–${them}`, 'success', 2200);
+          setScoreEdit(false);
+        }}
+      />
+
       {/* ---------- Menu ---------- */}
       <Sheet open={menu} onClose={() => setMenu(false)} title="Partita" subtitle={`${team?.name ?? ''} ${live.home ? 'vs' : '@'} ${live.opponent}`}>
         <div className="space-y-2 pb-2">
@@ -495,6 +598,9 @@ export function LiveScreen() {
               Schermo intero
             </Button>
           )}
+          <Button size="lg" className="w-full justify-start" icon={<Pencil size={20} />} onClick={() => (setMenu(false), setScoreEdit(true))}>
+            Correggi punteggio
+          </Button>
           <Button size="lg" className="w-full justify-start" icon={<LogOut size={20} />} onClick={exitToTabs}>
             Esci (la partita resta in corso)
           </Button>
