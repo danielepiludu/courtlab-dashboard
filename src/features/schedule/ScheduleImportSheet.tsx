@@ -12,6 +12,7 @@ import { toast } from '@/store/feedback';
 import { buildGrid, labelKey, overlaps, planWeek, weekKey, type PlannedEvent, type RuleMode, type ScheduleGrid, type ScheduleRules } from './parse';
 import { calendarEvents, eventsToIcs, loadRules, saveRules, saveWeek } from './scheduleRepo';
 import { PushPanel } from './PushPanel';
+import { isStaleChunkError } from '@/lib/staleChunk';
 
 const MODES: { value: RuleMode; label: string }[] = [
   { value: 'none', label: 'Non mia' },
@@ -40,6 +41,8 @@ export function ScheduleImportSheet({ open, onClose, teamId }: { open: boolean; 
     setSaved(null);
     setEditRules(false);
     void loadRules().then(setRules);
+    // prepara subito il lettore PDF (e se l'app è stata aggiornata nel frattempo, si ricarica ora e non dopo la scelta del file)
+    void import('./pdfExtract').catch(() => undefined);
   }, [open]);
 
   // ricalcola l'anteprima quando cambiano le regole (mantenendo le scelte fatte a mano dove possibile)
@@ -67,7 +70,9 @@ export function ScheduleImportSheet({ open, onClose, teamId }: { open: boolean; 
       haptic.confirm();
     } catch (e) {
       console.error(e);
-      toast('PDF non leggibile', 'error');
+      if (isStaleChunkError(e)) return; // app aggiornata: si ricarica da sola (staleChunk)
+      const msg = e instanceof Error ? e.message : '';
+      toast(/password/i.test(msg) ? 'PDF protetto da password: non si può leggere' : `PDF non leggibile${msg ? ` (${msg.slice(0, 80)})` : ''}`, 'error', 5000);
     } finally {
       setBusy(false);
       if (input.current) input.current.value = '';
