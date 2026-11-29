@@ -3,6 +3,8 @@ import { newSession, saveSession } from '@/db/rpeRepo';
 import type { ScheduleEvent } from '@/db/types';
 import { DEFAULT_RULES, type PlannedEvent, type ScheduleRules } from './parse';
 
+const toMin = (hm: string) => +hm.slice(0, 2) * 60 + +hm.slice(3, 5);
+
 const RULES_KEY = 'schedule:rules';
 const now = () => Date.now();
 
@@ -94,26 +96,55 @@ export async function dismissReminder(e: ScheduleEvent) {
   await db.events.update(e.id!, { done: true, updatedAt: now() });
 }
 
-/** File .ics per il calendario del telefono, con avviso a fine allenamento per l'RPE. */
-export function eventsToIcs(events: ScheduleEvent[]): string {
+/**
+ * File .ics per il calendario del telefono.
+ * Per ogni allenamento con RPE c'è un evento a sé, "Manda RPE", all'ora di fine con l'avviso
+ * "all'ora dell'evento": è il tipo di avviso che tutti i calendari leggono anche importando un file.
+ * `onlyReminders` esporta solo questi (per chi ha già aggiunto gli allenamenti).
+ */
+export function eventsToIcs(events: ScheduleEvent[], opts: { onlyReminders?: boolean } = {}): string {
   const dt = (date: string, hm: string) => `${date.replace(/-/g, '')}T${hm.replace(':', '')}00`;
+  const plus = (hm: string, min: number) => {
+    const t = toMin(hm) + min;
+    return `${String(Math.floor(t / 60) % 24).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+  };
   const esc = (s: string) => s.replace(/[\\,;]/g, (c) => `\\${c}`).replace(/\n/g, '\\n');
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const uid = (e: ScheduleEvent, what: string) => `UID:courtlab-${e.group.replace(/\s+/g, '')}-${e.date}-${e.start.replace(':', '')}-${what}@courtlab`;
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Courtlab//Orario//IT', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
   for (const e of events) {
-    const title = `${e.group} · ${e.kind === 'palestra' ? 'Palestra' : 'Allenamento'}`;
-    lines.push(
-      'BEGIN:VEVENT',
-      `UID:courtlab-${e.group.replace(/\s+/g, '')}-${e.date}-${e.start.replace(':', '')}-${e.kind}@courtlab`,
-      `DTSTAMP:${stamp}`,
-      `DTSTART:${dt(e.date, e.start)}`,
-      `DTEND:${dt(e.date, e.end)}`,
-      `SUMMARY:${esc(title)}`,
-      ...(e.venue ? [`LOCATION:${esc(e.venue)}`] : []),
-      `DESCRIPTION:${esc(e.detail + (e.rpe ? '\nA fine allenamento: manda l\'RPE agli atleti.' : ''))}`,
-    );
-    if (e.rpe) lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(`Fine ${e.group}: manda l'RPE`)}`, 'TRIGGER;RELATED=END:PT0M', 'END:VALARM');
-    lines.push('END:VEVENT');
+    if (!opts.onlyReminders) {
+      lines.push(
+        'BEGIN:VEVENT',
+        uid(e, e.kind),
+        `DTSTAMP:${stamp}`,
+        `DTSTART:${dt(e.date, e.start)}`,
+        `DTEND:${dt(e.date, e.end)}`,
+        `SUMMARY:${esc(`${e.group} · ${e.kind === 'palestra' ? 'Palestra' : 'Allenamento'}`)}`,
+        ...(e.venue ? [`LOCATION:${esc(e.venue)}`] : []),
+        `DESCRIPTION:${esc(e.detail)}`,
+        'END:VEVENT',
+      );
+    }
+    if (e.rpe) {
+      // fine allenamento: evento breve con avviso all'ora d'inizio (cioè alla fine dell'allenamento)
+      const end2 = toMin(e.end) + 10 < 24 * 60 ? plus(e.end, 10) : e.end;
+      lines.push(
+        'BEGIN:VEVENT',
+        uid(e, 'rpe'),
+        `DTSTAMP:${stamp}`,
+        `DTSTART:${dt(e.date, e.end)}`,
+        `DTEND:${dt(e.date, end2)}`,
+        `SUMMARY:${esc(`Manda RPE · ${e.group}`)}`,
+        `DESCRIPTION:${esc(`Fine allenamento ${e.group} (${e.start}–${e.end}). Apri Courtlab e tocca "Manda".`)}`,
+        'BEGIN:VALARM',
+        'ACTION:DISPLAY',
+        `DESCRIPTION:${esc(`Manda l'RPE · ${e.group}`)}`,
+        'TRIGGER:PT0M',
+        'END:VALARM',
+        'END:VEVENT',
+      );
+    }
   }
   lines.push('END:VCALENDAR');
   return lines.join('\r\n') + '\r\n';
