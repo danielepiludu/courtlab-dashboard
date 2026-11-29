@@ -28,6 +28,8 @@ React + TypeScript + Vite · Tailwind · Zustand · Dexie (IndexedDB) · vite-pl
 - Pulsanti **±5 secondi** accanto al cronometro: correggono il tempo di gioco e di conseguenza i minuti dei giocatori in campo e i tempi in panchina.
 - Cambi: selezione multipla, "Conferma cambio" solo con numeri uguali (1-1, 2-2…), animazione, funziona anche a cronometro fermo.
 - Punteggio con **animazioni** accanto al numero quando si segna (+1/+2/+3, scintille sul +3) o si annulla.
+- **Punteggio**: +1/+2/+3 per squadra e «Annulla ultimo punteggio». **Tenendo premuto il numero del punteggio** (o dal menu ⋮ → *Correggi punteggio*) si scrive il punteggio giusto delle due squadre (anche con − e +); la correzione resta nello storico della partita e «Annulla» riparte dai canestri successivi.
+- **Tablet** (schermo almeno 900 × 600 in orizzontale): barra in alto più alta con Start/Stop 140 × 122, +1/+2/+3 60 × 64, ±5 s, annulla, menu e Termina più grandi; i telefoni restano invariati.
 - Lo stato si salva a ogni azione: chiudendo l'app per sbaglio la partita riprende esattamente da dove era. Il tasto Indietro apre il menu invece di uscire.
 
 ## Motore INT (Fase 3)

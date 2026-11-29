@@ -14,6 +14,8 @@ export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
     extend: {
+      // tablet (in orizzontale): schermata partita con pulsanti più grandi; i telefoni restano invariati
+      screens: { tab: { raw: '(min-width: 900px) and (min-height: 600px)' } },
       colors: {
         night: v('bg'), // sfondo app
         surface: { DEFAULT: v('surface'), 2: v('surface-2'), 3: v('surface-3') }, // card e pannelli

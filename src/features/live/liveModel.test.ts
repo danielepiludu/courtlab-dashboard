@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Role } from '@/db/types';
-import { addScore, adjustClock, createLive, intNow, normalizeLive, mmss, periodOver, restMs, settle, substitute, toggleClock, undoScore, type LiveState } from './liveModel';
+import { addScore, adjustClock, createLive, intNow, normalizeLive, mmss, periodOver, restMs, setScore, settle, substitute, toggleClock, undoScore, type LiveState } from './liveModel';
 
 const MIN = 60_000;
 const roles: Record<number, Role> = { 1: 'PG', 2: 'SG', 3: 'SF', 4: 'PF', 5: 'C', 6: 'PG', 7: 'C', 8: 'SF' };
@@ -317,5 +317,30 @@ describe('scenari di partita: tempo consecutivo, interruzioni, intervalli', () =
     const saved = JSON.parse(JSON.stringify(settle(s, T0 + 3 * MIN + 10 * SEC))) as LiveState;
     const t = T0 + 4 * MIN;
     expect(intNow(settle(saved, t), 1, t)).toBeCloseTo(intNow(settle(s, t), 1, t), 12);
+  });
+});
+
+describe('correzione manuale del punteggio', () => {
+  it('imposta il punteggio, registra la correzione e azzera lo storico di "annulla"', () => {
+    let s = toggleClock(make(), T0);
+    s = addScore(s, 'us', 2, T0 + MIN);
+    s = addScore(s, 'us', 3, T0 + 2 * MIN); // per errore: era degli avversari
+    const fixed = setScore(s, 2, 3, T0 + 3 * MIN);
+    expect([fixed.us, fixed.them]).toEqual([2, 3]);
+    expect(fixed.scoreLog).toEqual([]);
+    expect(fixed.events[fixed.events.length - 1]).toEqual({ t: T0 + 3 * MIN, type: 'score_set', us: 2, them: 3 });
+    // annulla non toglie punti dal valore corretto
+    expect(undoScore(fixed)).toEqual(fixed);
+    // i canestri successivi si annullano normalmente
+    const after = addScore(fixed, 'them', 2, T0 + 4 * MIN);
+    expect([undoScore(after).us, undoScore(after).them]).toEqual([2, 3]);
+  });
+  it('valori non validi e nessun cambiamento', () => {
+    const s = addScore(make(), 'us', 2, T0);
+    expect(setScore(s, 2, 0, T0 + MIN)).toBe(s);
+    const v = setScore(s, -5, Number.NaN, T0 + MIN);
+    expect([v.us, v.them]).toEqual([0, 0]);
+    expect(setScore(s, 12.6, 1500, T0 + MIN).them).toBe(999);
+    expect(setScore(s, 12.6, 1500, T0 + MIN).us).toBe(13);
   });
 });
