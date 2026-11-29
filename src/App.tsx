@@ -22,6 +22,10 @@ import { initSync } from '@/cloud/sync';
 import { useReminderAlarm } from '@/features/schedule/useReminderAlarm';
 import { useRpeEventLink } from '@/features/schedule/useRpeEventLink';
 import { refreshPushSubscription } from '@/cloud/push';
+import { installStaleChunkReload } from '@/lib/staleChunk';
+
+// nuova versione pubblicata con l'app aperta: si ricarica invece di dare errore
+installStaleChunkReload();
 
 /** Avvio: apre il database, importa eventuali dati legacy e ripristina la squadra attiva. */
 function useBoot() {

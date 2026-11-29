@@ -14,6 +14,24 @@ jobs:
         env:
           VITE_BASE: "/${{ github.event.repository.name }}/"
           VITE_SITE_URL: "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"
+      # Tiene online anche i file della versione precedente: un'app rimasta aperta durante
+      # l'aggiornamento continua a caricare i suoi pezzi (lettore PDF, export…) invece di un 404.
+      - name: Keep previous version files
+        shell: bash
+        run: |
+          set +e
+          SITE="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"
+          curl -fsSL "${SITE}sw.js" -o /tmp/old-sw.js || { echo "nessuna versione precedente"; exit 0; }
+          files=$(grep -oE 'assets/[A-Za-z0-9._-]+' /tmp/old-sw.js | sort -u)
+          for f in $files; do
+            [ -f "dist/$f" ] || curl -fsSL "${SITE}$f" -o "dist/$f" || rm -f "dist/$f"
+          done
+          # worker del lettore PDF (non è nell'elenco del service worker)
+          for w in $(cat dist/assets/pdfExtract-*.js 2>/dev/null | grep -oE 'pdf\.worker[A-Za-z0-9._-]*\.mjs' | sort -u); do
+            [ -f "dist/assets/$w" ] || curl -fsSL "${SITE}assets/$w" -o "dist/assets/$w" || rm -f "dist/assets/$w"
+          done
+          ls dist/assets | wc -l
+          exit 0
       - uses: actions/upload-pages-artifact@v3
         with: { path: dist }
   deploy:
