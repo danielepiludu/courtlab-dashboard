@@ -8,7 +8,7 @@ import { CloudError, accessToken, rest, useCloud } from './client';
  */
 
 export const PUSH_FUNCTION = 'courtlab-push';
-const fnUrl = () => `${CLOUD.url}/functions/v1/${PUSH_FUNCTION}`;
+export const fnUrl = () => `${CLOUD.url}/functions/v1/${PUSH_FUNCTION}`;
 
 export function pushSupported(): boolean {
   return typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -33,7 +33,7 @@ export async function serverKey(): Promise<string> {
     // la funzione manca o chiede il JWT: il server risponde senza i permessi per il browser
     throw new CloudError(navigator.onLine === false ? 'Sei offline' : 'Funzione "courtlab-push" non raggiungibile: controlla che esista con questo nome e che "Verify JWT" sia disattivato');
   }
-  if (res.status === 404) throw new CloudError('Funzione "courtlab-push" non ancora creata su Supabase', 404);
+  if (res.status === 404) throw new CloudError('Supabase non trova la funzione "courtlab-push": controlla che il nome sia esatto e che il deploy sia riuscito (passo 2)', 404);
   if (res.status === 401) throw new CloudError('Nella funzione "courtlab-push" disattiva "Verify JWT" e salva', 401);
   const j = (await res.json().catch(() => ({}))) as { publicKey?: string; error?: string };
   if (!res.ok || !j.publicKey) throw new CloudError(j.error ? `Funzione: ${j.error}` : `Funzione: errore ${res.status}`, res.status);
