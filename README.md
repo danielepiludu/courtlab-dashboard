@@ -132,7 +132,7 @@ Il servizio online è un progetto [Supabase](https://supabase.com) (piano gratui
 
 Sicurezza (regole in `supabase/schema.sql`): gli atleti non hanno accesso alle tabelle, solo a due funzioni — leggere la seduta del proprio link e inviare un RPE valido per un nome in elenco a raccolta aperta. Lo staff vede solo le proprie raccolte. Online vengono pubblicati solo nome della squadra, colori, logo ridotto, data e durata della seduta, nome e numero dei giocatori e gli RPE inviati; tutto il resto resta sul dispositivo.
 
-## Orario settimanale e promemoria RPE
+## Orario settimanale e notifiche RPE
 
 Home → **Calendario → Orario**: si carica il PDF dell'orario della società (griglia con le squadre in riga e i giorni in colonna, quello che arriva su WhatsApp: si salva nel telefono e si sceglie qui). Courtlab legge testo e linee della griglia (`pdf.js`, caricato solo in quel momento), tiene le **mie squadre** e mostra l'anteprima da confermare.
 
@@ -141,8 +141,19 @@ Home → **Calendario → Orario**: si carica il PDF dell'orario della società 
 - **Tecnico**: BK, Rosso/Blu o solo orario. Rosso e Blu consecutivi = un impegno; la seduta RPE dura quanto un gruppo (es. 75′). Le partite ("Prato - DB 18.00") e le righe IND non vengono inserite.
 - **Sovrapposizioni**: impegni di squadre diverse allo stesso orario sono segnalati in giallo nell'anteprima.
 - Ricaricando la stessa settimana l'orario viene aggiornato (gli RPE già mandati restano segnati).
-- **Promemoria RPE** (solo tecnici con RPE): all'ora di fine compare *Manda l'RPE* in Home e nella tab RPE (con vibrazione e, se permessa, notifica del telefono quando l'app è aperta o in background). *Manda* crea la seduta di quel giorno (durata dall'orario) e la apre: lì *Crea link per gli atleti* manda il messaggio al gruppo. La ✕ lo segna come già fatto.
-- **Calendario del telefono**: dopo il salvataggio, *Calendario* esporta un file `.ics` con tutti gli impegni e, per ogni allenamento con RPE, un evento «Manda RPE» all'ora di fine con avviso all'ora dell'evento (il tipo di avviso che tutti i calendari leggono): arriva anche ad app chiusa. Riaprendo *Orario*, *Aggiungi i promemoria* esporta solo questi eventi (da oggi in poi), senza duplicare gli allenamenti già aggiunti.
+- **Notifica RPE** (solo tecnici con RPE): all'ora di fine il server manda la notifica «Manda l'RPE» ai dispositivi attivati, anche ad app chiusa. Toccandola Courtlab crea la seduta di quel giorno (durata dall'orario) e la apre: lì *Crea link per gli atleti* manda il messaggio al gruppo. Con l'app aperta compare anche *Manda l'RPE* in Home e nella tab RPE (la ✕ lo segna come già fatto).
+- **Calendario del telefono**: dopo il salvataggio, *Aggiungi al calendario* esporta un file `.ics` con le sole sedute senza RPE (palestra, U14…), con avviso 30 minuti prima. Gli allenamenti tecnici con RPE non ci vanno.
+
+### Notifiche: configurazione (una volta)
+
+Orario (o Impostazioni → Notifiche RPE) → *Come si configura* guida passo passo, con i pulsanti per copiare script e codice:
+
+1. Supabase → SQL Editor: rieseguire `supabase/schema.sql`. Crea le tabelle `push_*` e programma con pg_cron, ogni 30 secondi, il controllo degli allenamenti appena finiti: chiama la funzione solo quando ce n'è uno.
+2. Edge Functions → Deploy a new function → Via Editor, nome `courtlab-push`, codice `supabase/functions/courtlab-push/index.ts` (file unico, senza dipendenze: Web Push RFC 8291/8292 con WebCrypto). Le chiavi delle notifiche si creano da sole e restano nel database.
+3. Nella funzione disattivare *Verify JWT*: la chiama il database con una chiave interna (`push_config.cron_key`), mentre la notifica di prova richiede l'accesso dello staff.
+4. Sul telefono: *Attiva su questo dispositivo* e *Prova*. Su iPhone serve Courtlab aggiunta alla schermata Home.
+
+Il service worker carica `public/push-sw.js` (notifica e tocco → `?rpeEvent=<id>`).
 - Codice: `src/features/schedule/` (`parse.ts` funzioni pure con test, `pdfExtract.ts`, `scheduleRepo.ts`). Dati nella tabella `events` (Dexie v7), inclusi in backup e sincronizzazione. **Dopo l'aggiornamento va rieseguito `supabase/schema.sql`**: d'ora in poi i nuovi tipi di dati non richiedono più di rieseguirlo; finché non lo si fa, il resto si sincronizza normalmente e gli impegni restano in attesa.
 
 ## Antropometria e test fisici

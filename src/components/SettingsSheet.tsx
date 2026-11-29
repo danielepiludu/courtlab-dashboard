@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { Cloud, Download, Settings2, Sparkles, Trash, Upload } from 'lucide-react';
+import { BellRing, Cloud, Download, Settings2, Sparkles, Trash, Upload } from 'lucide-react';
+import { PushPanel } from '@/features/schedule/PushPanel';
 import { CloudSheet } from '@/cloud/CloudSheet';
 import { useCloud } from '@/cloud/client';
 import { useSyncLabel } from '@/cloud/CloudSheet';
@@ -28,6 +29,7 @@ export function SettingsSheet({ open, onClose }: { open: boolean; onClose: () =>
   const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [cloud, setCloud] = useState(false);
+  const [push, setPush] = useState(false);
   const cloudUser = useCloud((x) => x.session?.user.email);
   const syncLabel = useSyncLabel();
   const activeTeamId = useUI((s) => s.activeTeamId);
@@ -72,6 +74,7 @@ export function SettingsSheet({ open, onClose }: { open: boolean; onClose: () =>
       <div className="overflow-hidden rounded-2xl bg-surface">
         <Row icon={<Settings2 size={20} />} title="Gestisci squadre" text="Crea, archivia o duplica per una nuova stagione" onClick={() => (onClose(), setTeamsOpen(true))} />
         <Row icon={<Cloud size={20} />} title="Courtlab Cloud" text={cloudUser ? syncLabel.text : 'Dati su più dispositivi e link RPE'} onClick={() => setCloud(true)} />
+        {cloudUser && <Row icon={<BellRing size={20} />} title="Notifiche RPE" text="A fine allenamento tecnico, anche ad app chiusa" onClick={() => setPush(true)} />}
         <Row icon={<Download size={20} />} title="Esporta backup" text="Tutti i dati in un file .json" onClick={doExport} />
         <Row icon={<Upload size={20} />} title="Importa backup" text="Ripristina da un file .json" onClick={() => fileRef.current?.click()} />
         <Row
@@ -120,6 +123,9 @@ export function SettingsSheet({ open, onClose }: { open: boolean; onClose: () =>
         {APP.name} v{APP.version} · {APP.credit}
       </p>
       <CloudSheet open={cloud} onClose={() => setCloud(false)} />
+      <Sheet open={push} onClose={() => setPush(false)} title="Notifiche RPE" subtitle="Dall'orario caricato: alla fine di ogni allenamento tecnico">
+        {push && <PushPanel compact />}
+      </Sheet>
       <input
         ref={fileRef}
         type="file"

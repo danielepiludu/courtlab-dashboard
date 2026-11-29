@@ -163,3 +163,207 @@ $$;
 
 revoke all on function public.sync_push(jsonb) from public;
 grant execute on function public.sync_push(jsonb) to authenticated;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Notifiche "Manda l'RPE" a fine allenamento (anche ad app chiusa)
+-- Il database controlla ogni 30 secondi gli allenamenti tecnici dell'orario (sincronizzati
+-- da Courtlab) e, appena uno finisce, chiede alla Edge Function "courtlab-push" di mandare
+-- la notifica ai dispositivi attivati. Ogni allenamento viene notificato una volta sola.
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- dispositivi attivati (uno per browser/telefono)
+create table if not exists public.push_subscriptions (
+  endpoint   text primary key check (endpoint ~ '^https://'),
+  owner      uuid not null references auth.users (id) on delete cascade,
+  p256dh     text not null,
+  auth       text not null,
+  tz         text not null default 'Europe/Rome',
+  app_url    text,
+  device     text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists push_subscriptions_owner on public.push_subscriptions (owner);
+alter table public.push_subscriptions enable row level security;
+revoke all on public.push_subscriptions from anon, authenticated;
+
+-- chiavi delle notifiche e chiave interna del pianificatore (solo il server le legge)
+create table if not exists public.push_config (
+  id            int primary key default 1 check (id = 1),
+  cron_key      text not null default replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''),
+  vapid_public  text,
+  vapid_private jsonb,
+  function_url  text,
+  created_at    timestamptz not null default now()
+);
+insert into public.push_config (id) values (1) on conflict (id) do nothing;
+alter table public.push_config enable row level security;
+revoke all on public.push_config from anon, authenticated;
+
+-- allenamenti già notificati
+create table if not exists public.push_log (
+  owner    uuid not null,
+  event_id text not null,
+  sent_at  timestamptz not null default now(),
+  primary key (owner, event_id)
+);
+alter table public.push_log enable row level security;
+revoke all on public.push_log from anon, authenticated;
+
+grant select, insert, update, delete on public.push_subscriptions, public.push_config, public.push_log to service_role;
+
+-- data + ora locali → istante (null se non validi)
+create or replace function public.courtlab_ts(p_date text, p_hm text, p_tz text)
+returns timestamptz
+language plpgsql
+stable
+as $$
+begin
+  return (p_date || ' ' || p_hm)::timestamp at time zone p_tz;
+exception when others then
+  return null;
+end;
+$$;
+
+-- allenamenti con RPE finiti da meno di 30 minuti, non ancora gestiti né notificati
+create or replace function public.push_pending()
+returns table (owner uuid, event_id text, grp text, start_hm text, end_hm text, venue text)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  with ev as (
+    select r.owner, r.id, r.data,
+      public.courtlab_ts(r.data->>'date', r.data->>'end',
+        coalesce((select s.tz from public.push_subscriptions s where s.owner = r.owner order by s.updated_at desc limit 1), 'Europe/Rome')) as ends_at
+    from public.sync_records r
+    where r.kind = 'events' and not r.deleted
+      and r.data->>'rpe' = 'true'
+      and coalesce(r.data->>'done', 'false') <> 'true'
+      and r.data->>'date' between to_char(now() - interval '2 days', 'YYYY-MM-DD') and to_char(now() + interval '2 days', 'YYYY-MM-DD')
+      and exists (select 1 from public.push_subscriptions s where s.owner = r.owner)
+  )
+  select e.owner, e.id, coalesce(e.data->>'group', ''), coalesce(e.data->>'start', ''), coalesce(e.data->>'end', ''), nullif(e.data->>'venue', '')
+  from ev e
+  where e.ends_at <= now() and e.ends_at > now() - interval '30 minutes'
+    and not exists (select 1 from public.push_log l where l.owner = e.owner and l.event_id = e.id);
+$$;
+
+-- li prende in carico (una volta sola, anche con chiamate contemporanee)
+create or replace function public.push_claim()
+returns table (owner uuid, event_id text, grp text, start_hm text, end_hm text, venue text)
+language sql
+volatile
+security definer
+set search_path = public
+as $$
+  delete from public.push_log where sent_at < now() - interval '60 days';
+  with p as (
+    select * from public.push_pending()
+  ), ins as (
+    insert into public.push_log (owner, event_id)
+    select p.owner, p.event_id from p
+    on conflict do nothing
+    returning push_log.owner, push_log.event_id
+  )
+  select p.owner, p.event_id, p.grp, p.start_hm, p.end_hm, p.venue
+  from p join ins on ins.owner = p.owner and ins.event_id = p.event_id;
+$$;
+
+-- attivazione / disattivazione di un dispositivo (dall'app, con l'accesso dello staff)
+create or replace function public.push_subscribe(p_endpoint text, p_p256dh text, p_auth text, p_tz text, p_app_url text, p_device text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'Accesso richiesto';
+  end if;
+  if p_endpoint !~ '^https://' or length(p_endpoint) > 1000 or coalesce(p_p256dh, '') = '' or coalesce(p_auth, '') = '' then
+    raise exception 'Dispositivo non valido';
+  end if;
+  delete from public.push_subscriptions where endpoint = p_endpoint;
+  insert into public.push_subscriptions (endpoint, owner, p256dh, auth, tz, app_url, device)
+  values (
+    p_endpoint, auth.uid(), p_p256dh, p_auth,
+    case when exists (select 1 from pg_timezone_names where name = p_tz) then p_tz else 'Europe/Rome' end,
+    case when p_app_url ~ '^https://' then left(p_app_url, 300) end,
+    left(p_device, 120)
+  );
+end;
+$$;
+
+create or replace function public.push_unsubscribe(p_endpoint text)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  delete from public.push_subscriptions where endpoint = p_endpoint and owner = auth.uid();
+$$;
+
+-- stato per la schermata delle notifiche
+create or replace function public.push_status(p_endpoint text default null)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_cron boolean := false;
+begin
+  if to_regclass('cron.job') is not null then
+    execute 'select exists (select 1 from cron.job where jobname = ''courtlab-rpe-push'' and active)' into v_cron;
+  end if;
+  return jsonb_build_object(
+    'function', exists (select 1 from public.push_config where vapid_public is not null and function_url is not null),
+    'cron', v_cron,
+    'devices', (select count(*) from public.push_subscriptions where owner = auth.uid()),
+    'this_device', p_endpoint is not null and exists (select 1 from public.push_subscriptions where endpoint = p_endpoint and owner = auth.uid())
+  );
+end;
+$$;
+
+revoke all on function public.courtlab_ts(text, text, text) from public;
+revoke all on function public.push_pending() from public;
+revoke all on function public.push_claim() from public;
+revoke all on function public.push_subscribe(text, text, text, text, text, text) from public;
+revoke all on function public.push_unsubscribe(text) from public;
+revoke all on function public.push_status(text) from public;
+grant execute on function public.push_claim() to service_role;
+grant execute on function public.push_subscribe(text, text, text, text, text, text) to authenticated;
+grant execute on function public.push_unsubscribe(text) to authenticated;
+grant execute on function public.push_status(text) to authenticated;
+
+-- pianificatore: ogni 30 secondi, e chiama la funzione solo se c'è un allenamento appena finito
+do $do$
+declare
+  v_cmd text := $cmd$
+    select net.http_post(
+      url := c.function_url,
+      headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-key', c.cron_key),
+      body := '{}'::jsonb,
+      timeout_milliseconds := 20000
+    )
+    from public.push_config c
+    where c.function_url is not null and exists (select 1 from public.push_pending())
+  $cmd$;
+begin
+  begin
+    create extension if not exists pg_net with schema extensions;
+    create extension if not exists pg_cron with schema pg_catalog;
+  exception when others then
+    raise notice 'Attiva le estensioni pg_cron e pg_net (Database → Extensions), poi riesegui: %', sqlerrm;
+    return;
+  end;
+  begin
+    perform cron.schedule('courtlab-rpe-push', '30 seconds', v_cmd);
+  exception when others then
+    perform cron.schedule('courtlab-rpe-push', '* * * * *', v_cmd);
+  end;
+end;
+$do$;
