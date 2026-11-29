@@ -3,15 +3,31 @@ import { db } from './db';
 import { tlMinutes, type Player, type RpeEntry, type TrainingSession } from './types';
 import type { LoadEntry } from '@/engine/load';
 import { todayISO } from '@/lib/dates';
+import { RPE_DEFAULTS } from '@/config';
 
 const now = () => Date.now();
 
-export function newSession(teamId: number, date = todayISO(), minutes = 90): TrainingSession {
+export function newSession(teamId: number, date = todayISO(), minutes: number = RPE_DEFAULTS.trainingMinutes): TrainingSession {
   return { teamId, date, type: 'basket', minutes, notes: '', createdAt: now(), updatedAt: now() };
 }
 
 export async function saveSession(s: TrainingSession): Promise<number> {
   return db.sessions.put({ ...s, updatedAt: now() });
+}
+
+/**
+ * Una volta sola: le partite rimaste con la durata predefinita degli allenamenti (90′)
+ * passano alla durata predefinita della partita (120′, dal riscaldamento alla fine).
+ */
+export async function migrateMatchDuration(): Promise<number> {
+  const KEY = 'migration:matchMinutes120';
+  if (await db.kv.get(KEY)) return 0;
+  const old = await db.sessions.filter((s) => s.type === 'partita' && s.minutes === RPE_DEFAULTS.trainingMinutes).toArray();
+  await db.transaction('rw', db.sessions, db.kv, async () => {
+    for (const s of old) await db.sessions.put({ ...s, minutes: RPE_DEFAULTS.matchMinutes, updatedAt: now() });
+    await db.kv.put({ key: KEY, value: true, updatedAt: now() });
+  });
+  return old.length;
 }
 
 export async function deleteSession(id: number) {

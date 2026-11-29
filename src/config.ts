@@ -4,7 +4,7 @@
  */
 export const APP = {
   name: 'Courtlab',
-  version: '2.10.0',
+  version: '2.10.1',
   author: 'Daniele Piludu',
   credit: 'powered by Daniele Piludu',
 } as const;
@@ -16,6 +16,9 @@ export const DEFAULT_TEAM = {
   primary: '#0b2547',
   secondary: '#ff8a1f',
 } as const;
+
+/** Durate preimpostate delle sedute RPE (minuti): la partita conta dal riscaldamento alla sirena finale. */
+export const RPE_DEFAULTS = { trainingMinutes: 90, matchMinutes: 120 } as const;
 
 export const GAME = {
   /** Durata di un quarto (Q1-Q4) in millisecondi */

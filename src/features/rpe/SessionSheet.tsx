@@ -21,6 +21,7 @@ import { useActiveTeam } from '@/db/hooks';
 import { useCloud } from '@/cloud/client';
 import { deleteSurvey, publishSurvey } from '@/cloud/surveys';
 import { SurveyPanel } from './SurveyPanel';
+import { RPE_DEFAULTS } from '@/config';
 import { MinutesSheet, applyReportMinutes, findMonitoredGame } from './MinutesSheet';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { SessionPrint, type SessionPrintData } from './SessionPrint';
@@ -213,7 +214,12 @@ export function SessionSheet({ session, players, entries, readOnly, onClose }: {
         }
       >
         <fieldset disabled={readOnly} className="min-w-0">
-          <Segmented className="mb-4" value={s.type} onChange={(t) => (haptic.select(), void update({ type: t }))} options={SESSION_TYPES.map((t) => ({ value: t, label: SESSION_TYPE_LABEL[t] }))} />
+          <Segmented className="mb-4" value={s.type} onChange={(t) => {
+              haptic.select();
+              // durata preimpostata: 120′ per la partita, 90′ per l'allenamento (se non era stata cambiata)
+              const swap = t === 'partita' ? s.minutes === RPE_DEFAULTS.trainingMinutes : s.minutes === RPE_DEFAULTS.matchMinutes;
+              void update({ type: t, ...(swap ? { minutes: t === 'partita' ? RPE_DEFAULTS.matchMinutes : RPE_DEFAULTS.trainingMinutes } : {}) });
+            }} options={SESSION_TYPES.map((t) => ({ value: t, label: SESSION_TYPE_LABEL[t] }))} />
           <div className="grid grid-cols-2 gap-3">
             <Field label="Data">
               <input type="date" className="input" value={s.date} onChange={(e) => void update({ date: e.target.value })} />
@@ -224,7 +230,7 @@ export function SessionSheet({ session, players, entries, readOnly, onClose }: {
           </div>
           {s.type === 'partita' && (
             <p className="-mt-2 mb-3 px-1 text-[12px] leading-snug text-ink-faint">
-              Durata dal riscaldamento alla fine della partita (es. 110′). Carico = RPE × durata: l'RPE di ognuno tiene già conto di quanto ha giocato.
+              Durata dal riscaldamento alla sirena finale (preimpostata 120′). Carico = RPE × durata: l'RPE di ognuno tiene già conto di quanto ha giocato.
             </p>
           )}
           <p className="-mt-1 mb-4 px-1 text-[14px] text-ink-muted">
