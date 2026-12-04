@@ -8,7 +8,7 @@
 import { GAME } from '@/config';
 import type { Role } from '@/db/types';
 import { INT_CONFIG } from '@/engine/intConfig';
-import { combineInt, decayBench, decayCourtStopped, riseAcute, stopRecoveryMs, unriseAcute } from '@/engine/int';
+import { combineInt, decayBench, decayCourtStopped, loadIntegral, riseAcute, stopRecoveryMs, unriseAcute } from '@/engine/int';
 
 export interface PlayerLive {
   id: number;
@@ -29,6 +29,11 @@ export interface PlayerLive {
   acute: number;
   /** INT massimo raggiunto (0–1) */
   peak: number;
+  /**
+   * Carico della partita: integrale dell'INT sul tempo di gioco in campo (INT·ms, cronometro in corso),
+   * assestato a `settledAt`. Assente negli stati salvati da versioni precedenti.
+   */
+  load?: number;
 }
 
 /** Campione dell'INT di tutti i convocati (per il grafico del resoconto). */
@@ -87,6 +92,8 @@ export interface LiveState {
   /** istante in cui il cronometro si è fermato (per le interruzioni in campo); null se in corso o non iniziata */
   stoppedAt: number | null;
   samples: IntSample[];
+  /** true se il carico (`PlayerLive.load`) è stato registrato dall'inizio della partita */
+  loadTracked?: boolean;
 }
 
 /** Completa uno stato salvato da una versione precedente (campi INT mancanti). */
@@ -136,7 +143,7 @@ export function createLive(p: {
   const players: Record<number, PlayerLive> = {};
   for (const id of p.called) {
     const on = p.starters.includes(id);
-    players[id] = { id, onCourt: on, playedMs: 0, stintMs: 0, entries: on ? 1 : 0, restSince: null, acute: 0, peak: 0 };
+    players[id] = { id, onCourt: on, playedMs: 0, stintMs: 0, entries: on ? 1 : 0, restSince: null, acute: 0, peak: 0, load: 0 };
   }
   return {
     v: 1,
@@ -161,6 +168,7 @@ export function createLive(p: {
     nextSampleAt: null,
     stoppedAt: null,
     samples: [],
+    loadTracked: true,
   };
 }
 
@@ -191,6 +199,13 @@ export function playerAcuteAt(p: PlayerLive, s: LiveState, t: number): { acute: 
 export function playerIntAt(p: PlayerLive, s: LiveState, t: number): number {
   const { acute, playedMs } = playerAcuteAt(p, s, t);
   return combineInt(acute, playedMs);
+}
+
+/** Carico (INT·ms) all'istante `t` (t ≥ s.settledAt). */
+export function playerLoadAt(p: PlayerLive, s: LiveState, t: number): number {
+  const base = p.load ?? 0;
+  if (!s.started || !s.running || !p.onCourt) return base;
+  return base + loadIntegral(p.acute, p.stintMs, p.playedMs, Math.min(Math.max(0, t - s.settledAt), s.remainingMs));
 }
 
 /** INT attuale (da usare su uno stato già assestato a `now`). */
@@ -234,7 +249,8 @@ export function settle(s: LiveState, now: number): LiveState {
     }
     const { acute } = playerAcuteAt(p, s, now);
     const peak = game > 0 ? Math.max(p.peak, combineInt(riseAcute(p.acute, p.stintMs, p.playedMs, game), p.playedMs + game)) : p.peak;
-    players[+k] = { ...p, playedMs: p.playedMs + game, stintMs: p.stintMs + game, acute, peak };
+    const load = game > 0 ? (p.load ?? 0) + loadIntegral(p.acute, p.stintMs, p.playedMs, game) : p.load;
+    players[+k] = { ...p, playedMs: p.playedMs + game, stintMs: p.stintMs + game, acute, peak, load };
   }
   const tEnd = s.settledAt + game;
   return {
@@ -318,7 +334,10 @@ export function adjustClock(s0: LiveState, deltaMs: number, now: number): LiveSt
       // avanti: il carico sale per i secondi aggiunti; indietro: si annulla la salita di quei secondi
       const acute = d > 0 ? riseAcute(p.acute, p.stintMs, p.playedMs, d) : unriseAcute(p.acute, p.stintMs, p.playedMs, -d);
       const playedMs = Math.max(0, p.playedMs + d);
-      players[+k] = { ...p, playedMs, stintMs: Math.max(0, p.stintMs + d), acute, peak: Math.max(p.peak, combineInt(acute, playedMs)) };
+      const stintMs = Math.max(0, p.stintMs + d);
+      // carico: si aggiunge (o si toglie) l'INT dei secondi corretti
+      const load = d > 0 ? (p.load ?? 0) + loadIntegral(p.acute, p.stintMs, p.playedMs, d) : Math.max(0, (p.load ?? 0) - loadIntegral(acute, stintMs, playedMs, -d));
+      players[+k] = { ...p, playedMs, stintMs, acute, peak: Math.max(p.peak, combineInt(acute, playedMs)), load };
     }
     else players[+k] = p.restSince != null ? { ...p, restSince: Math.min(now, p.restSince - d) } : p;
   }

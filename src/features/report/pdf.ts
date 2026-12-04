@@ -7,7 +7,7 @@ import { surnameFirst } from '@/db/types';
 import type { jsPDF as JsPDF } from 'jspdf';
 import type { Game, Team } from '@/db/types';
 import { contrast, hexToRgb, normalizeHex, darken } from '@/theme/color';
-import { fmtInt } from '@/engine/int';
+import { LOAD_LEVELS, fmtInt, fmtLoad, loadToIntScale } from '@/engine/int';
 import { fmtLong } from '@/lib/dates';
 import { mmss } from '@/features/live/liveModel';
 import { APP } from '@/config';
@@ -138,7 +138,7 @@ export async function buildReportPdf(input: PdfInput): Promise<JsPDF> {
   y += 7;
   const boxes: [string, PlayerSummary | undefined, string][] = [
     ['Più minuti', s.leaders.minutes, s.leaders.minutes ? mmss(s.leaders.minutes.playedMs) : '–'],
-    ['INT di picco', s.leaders.peak, s.leaders.peak ? fmtInt(s.leaders.peak.intPeak) : '–'],
+    ['Carico più alto', s.leaders.load, s.leaders.load ? fmtLoad(s.leaders.load.load) : '–'],
     ['Più ingressi', s.leaders.entries, s.leaders.entries ? String(s.leaders.entries.entries) : '–'],
   ];
   const bw = (W - 2 * M - 8) / 3;
@@ -163,12 +163,13 @@ export async function buildReportPdf(input: PdfInput): Promise<JsPDF> {
   // ---------- Tabella ----------
   const cols = [
     { k: '#', w: 10, a: 'center' as const },
-    { k: 'Giocatore', w: 50, a: 'left' as const },
-    { k: 'Minuti', w: 17, a: 'center' as const },
-    { k: 'Ingr.', w: 13, a: 'center' as const },
-    { k: 'INT medio', w: 22, a: 'center' as const },
-    { k: 'INT picco', w: 22, a: 'center' as const },
-    { k: 'Andamento INT', w: 56, a: 'center' as const },
+    { k: 'Giocatore', w: 44, a: 'left' as const },
+    { k: 'Minuti', w: 15, a: 'center' as const },
+    { k: 'Ingr.', w: 11, a: 'center' as const },
+    { k: 'Carico', w: 20, a: 'center' as const },
+    { k: 'INT campo', w: 20, a: 'center' as const },
+    { k: 'INT picco', w: 20, a: 'center' as const },
+    { k: 'Andamento INT', w: 50, a: 'center' as const },
   ];
   const rowH = 9;
   const header = () => {
@@ -195,8 +196,9 @@ export async function buildReportPdf(input: PdfInput): Promise<JsPDF> {
   };
   header();
 
-  const intCell = (v: number, cx: number, w: number) => {
-    if (Number.isNaN(v)) {
+  /** barra 0–1 colorata (`color` = posizione sulla scala dei colori) e numero a destra */
+  const intCell = (v: number, cx: number, w: number, label = fmtInt(v), color = v) => {
+    if (!Number.isFinite(v)) {
       doc.setTextColor(...muted);
       doc.setFont('helvetica', 'normal');
       doc.text('–', cx + w / 2, y + rowH / 2 + 1.3, { align: 'center' });
@@ -206,13 +208,13 @@ export async function buildReportPdf(input: PdfInput): Promise<JsPDF> {
     doc.setFillColor(232, 235, 240);
     doc.roundedRect(cx + 2, y + rowH / 2 + 1.2, bwid, 1.6, 0.8, 0.8, 'F');
     if (v > 0.005) {
-      doc.setFillColor(...printColor(v));
-      doc.roundedRect(cx + 2, y + rowH / 2 + 1.2, Math.max(1.6, bwid * v), 1.6, 0.8, 0.8, 'F');
+      doc.setFillColor(...printColor(color));
+      doc.roundedRect(cx + 2, y + rowH / 2 + 1.2, Math.max(1.6, bwid * Math.min(1, v)), 1.6, 0.8, 0.8, 'F');
     }
     doc.setTextColor(...ink);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9.5);
-    doc.text(fmtInt(v), cx + w - 2, y + rowH / 2 + 0.6, { align: 'right' });
+    doc.text(label, cx + w - 2, y + rowH / 2 + 0.6, { align: 'right' });
   };
 
   s.players.forEach((p, i) => {
@@ -250,13 +252,16 @@ export async function buildReportPdf(input: PdfInput): Promise<JsPDF> {
     doc.setFont('helvetica', 'normal');
     doc.text(String(p.entries), cx + cols[3].w / 2, mid, { align: 'center' });
     cx += cols[3].w;
-    intCell(p.intAvg, cx, cols[4].w);
+    if (p.playedMs) intCell(p.load / 100, cx, cols[4].w, fmtLoad(p.load), loadToIntScale(p.load));
+    else intCell(Number.NaN, cx, cols[4].w);
     cx += cols[4].w;
-    intCell(p.intPeak, cx, cols[5].w);
+    intCell(p.intOnCourt, cx, cols[5].w);
     cx += cols[5].w;
+    intCell(p.intPeak, cx, cols[6].w);
+    cx += cols[6].w;
     // mini-grafico
     const gx = cx + 2;
-    const gw = cols[6].w - 4;
+    const gw = cols[7].w - 4;
     const gy = y + 1.2;
     const gh = rowH - 2.4;
     doc.setFillColor(238, 240, 244);
@@ -297,16 +302,20 @@ export async function buildReportPdf(input: PdfInput): Promise<JsPDF> {
 
   // ---------- Legenda e piè di pagina ----------
   y += 5;
-  if (y > 297 - 28) {
+  if (y > 297 - 38) {
     doc.addPage();
     y = 16;
   }
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(...muted);
+  const bands = LOAD_LEVELS.map((l, i) => `${l.label.toLowerCase()} ${i < LOAD_LEVELS.length - 1 ? `${l.from}–${LOAD_LEVELS[i + 1].from}` : `oltre ${l.from}`}`).join(', ');
   const legend = [
-    'INT: carico di fatica dello stint su scala 0–1 (0 = fresco, 1 = massimo). Sale con il tempo di gioco consecutivo e totale,',
-    'cala nelle interruzioni lunghe e recupera in panchina. INT medio = media sull\'intera partita; INT picco = valore massimo raggiunto.',
+    'Carico (0–100): quanto è costata la partita = minuti in campo pesati per l\'INT del momento; 100 = tutti i 40 minuti senza uscire.',
+    'A parità di minuti è più alto per chi li ha giocati di fila (10 minuti di fila: circa 15; 10 minuti in due volte da 5: circa 8).',
+    `Fasce del carico: ${bands}.`,
+    'INT: fatica del momento su scala 0–1 (0 = fresco, 1 = massimo). Sale con il tempo in campo di fila e cala in panchina.',
+    'INT campo = media mentre giocava (quanto erano duri i suoi minuti); INT picco = valore massimo raggiunto.',
     'Andamento INT: Q1, Q2… = quarti (OT = supplementari), grigio scuro = pausa tra i quarti; fasce colorate = in campo;',
     'linea dal grigio (fresco) al rosso (da cambiare). T = titolare.',
   ];

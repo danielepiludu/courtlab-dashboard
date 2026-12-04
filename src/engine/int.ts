@@ -91,3 +91,76 @@ export function intLevel(v: number): string {
   for (const l of INT_LEVELS) if (v >= l.from) label = l.label;
   return label;
 }
+
+/**
+ * Integrale dell'INT su `gameMs` di gioco in campo (INT·ms), partendo dal carico acuto `a0`
+ * con `consecutiveMs` di stint e `totalMs` giocati (regola di Simpson, passo ≤ 5 s).
+ */
+export function loadIntegral(a0: number, consecutiveMs: number, totalMs: number, gameMs: number, cfg: IntConfig = INT_CONFIG): number {
+  if (!(gameMs > 0)) return 0;
+  const n = Math.max(2, 2 * Math.ceil(gameMs / 10_000));
+  const h = gameMs / n;
+  const f = (x: number) => combineInt(riseAcute(a0, consecutiveMs, totalMs, x, cfg), totalMs + x, cfg);
+  let sum = f(0) + f(gameMs);
+  for (let i = 1; i < n; i++) sum += (i % 2 ? 4 : 2) * f(i * h);
+  return (sum * h) / 3;
+}
+
+/** Pause tra i quarti della partita di riferimento (minuti): Q1-Q2, intervallo, Q3-Q4. */
+const REF_BREAKS_MIN = [2, 10, 2];
+const refCache = new Map<string, number>();
+/**
+ * Carico di riferimento (INT·ms) = 100: giocare tutti i quarti interi senza mai uscire,
+ * con le pause normali tra i quarti (in pausa si recupera e lo stint riparte da zero).
+ */
+export function referenceLoad(quarterMs: number, quarters: number, cfg: IntConfig = INT_CONFIG): number {
+  const key = `${quarterMs}|${quarters}|${JSON.stringify(cfg)}`;
+  const hit = refCache.get(key);
+  if (hit != null) return hit;
+  let a = 0;
+  let played = 0;
+  let load = 0;
+  for (let q = 0; q < quarters; q++) {
+    load += loadIntegral(a, 0, played, quarterMs, cfg);
+    a = riseAcute(a, 0, played, quarterMs, cfg);
+    played += quarterMs;
+    if (q < quarters - 1) a = decayBench(a, (REF_BREAKS_MIN[q] ?? 2) * MIN, played, cfg);
+  }
+  refCache.set(key, load);
+  return load;
+}
+
+/** Fasce del carico partita (0–100). */
+export const LOAD_LEVELS = [
+  { from: 0, label: 'Basso' },
+  { from: 15, label: 'Medio' },
+  { from: 35, label: 'Alto' },
+  { from: 60, label: 'Molto alto' },
+] as const;
+
+export function loadLevel(score: number): string {
+  let label: string = LOAD_LEVELS[0].label;
+  for (const l of LOAD_LEVELS) if (score >= l.from) label = l.label;
+  return label;
+}
+
+/** Carico 0–100 sulla scala dei colori dell'INT (0–1), con le fasce allineate: 15 → 0,35, 35 → 0,6, 60 → 0,8. */
+export function loadToIntScale(score: number): number {
+  const pts: [number, number][] = [
+    [0, 0],
+    [15, 0.35],
+    [35, 0.6],
+    [60, 0.8],
+    [100, 1],
+  ];
+  if (!(score > 0)) return 0;
+  for (let i = 1; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x0, y0] = pts[i - 1];
+    if (score <= x1) return y0 + ((score - x0) / (x1 - x0)) * (y1 - y0);
+  }
+  return 1;
+}
+
+/** "37" (– se non calcolabile) */
+export const fmtLoad = (v: number) => (Number.isFinite(v) ? String(Math.round(v)) : '–');

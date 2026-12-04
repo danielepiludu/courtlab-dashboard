@@ -3,7 +3,8 @@
  */
 import type { GameReport, ReportPlayer } from '@/db/types';
 import { GAME } from '@/config';
-import { intNow, normalizeLive, periodLabel } from '@/features/live/liveModel';
+import { referenceLoad } from '@/engine/int';
+import { intNow, normalizeLive, periodLabel, playerLoadAt, type LiveState } from '@/features/live/liveModel';
 
 export interface SeriesPoint {
   /** ms dall'inizio della partita (prima pressione di Start) */
@@ -17,10 +18,13 @@ export interface PlayerSummary extends ReportPlayer {
   playedMs: number;
   entries: number;
   starter: boolean;
-  /** INT medio sull'intera partita (campo + panchina, campioni ogni 30 s); NaN se non ci sono campioni */
-  intAvg: number;
-  /** INT medio nei soli momenti in campo */
-  intAvgOnCourt: number;
+  /**
+   * Carico della partita 0–100: minuti in campo pesati per l'INT del momento.
+   * 100 = tutti i quarti interi senza mai uscire. NaN se non calcolabile.
+   */
+  load: number;
+  /** INT medio mentre era in campo (cronometro in corso); NaN se non è entrato o non calcolabile */
+  intOnCourt: number;
   intPeak: number;
   intEnd: number;
   series: SeriesPoint[];
@@ -41,10 +45,38 @@ export interface ReportSummary {
   /** quarti e supplementari: inizio e fine (ms dall'inizio); tra la fine di uno e l'inizio del successivo c'è la pausa */
   periodSpans: { label: string; from: number; to: number }[];
   players: PlayerSummary[];
-  leaders: { minutes?: PlayerSummary; peak?: PlayerSummary; entries?: PlayerSummary };
+  leaders: { minutes?: PlayerSummary; load?: PlayerSummary; peak?: PlayerSummary; entries?: PlayerSummary };
 }
 
-const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+/** Intervalli [da, a] con il cronometro in corso, ricostruiti dagli eventi. */
+export function runningIntervals(s: LiveState, end: number): [number, number][] {
+  const out: [number, number][] = [];
+  let from: number | null = null;
+  for (const e of [...s.events].sort((a, b) => a.t - b.t)) {
+    if ((e.type === 'start' || e.type === 'period_start') && from == null) from = e.t;
+    else if ((e.type === 'stop' || e.type === 'period_end') && from != null) {
+      out.push([from, e.t]);
+      from = null;
+    }
+  }
+  if (from != null && s.running) out.push([from, end]);
+  return out;
+}
+const overlap = (iv: [number, number][], a: number, b: number) => iv.reduce((t, [x, y]) => t + Math.max(0, Math.min(b, y) - Math.max(a, x)), 0);
+
+/**
+ * Carico (INT·ms) di una partita salvata da una versione precedente: dai campioni ogni 30 s,
+ * contando solo i momenti in campo con il cronometro in corso.
+ */
+function loadFromSamples(points: { t: number; v: number; on: boolean }[], running: [number, number][]): number {
+  let load = 0;
+  for (let k = 0; k < points.length - 1; k++) {
+    const a = points[k];
+    const b = points[k + 1];
+    if (a.on) load += overlap(running, a.t, b.t) * ((a.v + b.v) / 2);
+  }
+  return load;
+}
 
 export function summarize(r: GameReport): ReportSummary {
   const s = normalizeLive(r.live); // resoconti salvati da versioni precedenti
@@ -57,21 +89,27 @@ export function summarize(r: GameReport): ReportSummary {
     if ((s.players[id]?.entries ?? 0) > subIns) starters.add(id);
   }
 
+  const ref = referenceLoad(GAME.quarterMs, GAME.quarters);
+  const running = s.loadTracked ? [] : runningIntervals(s, end);
   const players: PlayerSummary[] = r.players.map((rp) => {
     const p = s.players[rp.id];
     const series: SeriesPoint[] = s.samples.map((x) => ({ t: x.t - start, v: x.v[rp.id] ?? 0, on: x.on.includes(rp.id) }));
     const intEnd = s.started ? intNow(s, rp.id, end) : 0;
     if (s.started && (!series.length || series[series.length - 1].t < end - start)) series.push({ t: end - start, v: intEnd, on: !!p?.onCourt });
     const values = series.map((x) => x.v);
-    const onValues = series.filter((x) => x.on).map((x) => x.v);
+    const playedMs = p?.playedMs ?? 0;
+    // carico registrato in partita; per i resoconti precedenti si ricostruisce dai campioni (se ci sono)
+    let loadMs = Number.NaN;
+    if (!s.started || !p) loadMs = 0;
+    else if (s.loadTracked) loadMs = playerLoadAt(p, s, Math.max(end, s.settledAt));
+    else if (s.samples.length) loadMs = loadFromSamples(s.samples.map((x) => ({ t: x.t, v: x.v[rp.id] ?? 0, on: x.on.includes(rp.id) })).concat({ t: end, v: intEnd, on: !!p.onCourt }), running);
     return {
       ...rp,
-      playedMs: p?.playedMs ?? 0,
+      playedMs,
       entries: p?.entries ?? 0,
       starter: starters.has(rp.id),
-      // resoconti delle prime versioni: senza campioni nel tempo la media non è calcolabile
-      intAvg: s.started && !s.samples.length ? Number.NaN : mean(values),
-      intAvgOnCourt: s.started && !s.samples.length ? Number.NaN : mean(onValues),
+      load: (100 * loadMs) / ref,
+      intOnCourt: playedMs > 0 && Number.isFinite(loadMs) ? Math.min(1, loadMs / playedMs) : Number.NaN,
       intPeak: Math.max(p?.peak ?? 0, ...values, 0),
       intEnd,
       series,
@@ -79,7 +117,7 @@ export function summarize(r: GameReport): ReportSummary {
   });
   players.sort((a, b) => b.playedMs - a.playedMs || Number(a.number || 999) - Number(b.number || 999));
 
-  const best = (key: 'playedMs' | 'intPeak' | 'entries') => players.filter((p) => p[key] > 0).sort((a, b) => b[key] - a[key])[0];
+  const best = (key: 'playedMs' | 'load' | 'intPeak' | 'entries') => players.filter((p) => p[key] > 0).sort((a, b) => b[key] - a[key])[0];
   const periodMarks = s.events.filter((e) => e.type === 'period_start').map((e) => ({ t: e.t - start, label: periodLabel((e as { period: number }).period) }));
   const starts = s.events.filter((e): e is Extract<typeof e, { type: 'period_start' }> => e.type === 'period_start');
   const periodSpans = starts.map((e, i) => {
@@ -99,6 +137,6 @@ export function summarize(r: GameReport): ReportSummary {
     periodMarks,
     periodSpans,
     players,
-    leaders: { minutes: best('playedMs'), peak: best('intPeak'), entries: best('entries') },
+    leaders: { minutes: best('playedMs'), load: best('load'), peak: best('intPeak'), entries: best('entries') },
   };
 }

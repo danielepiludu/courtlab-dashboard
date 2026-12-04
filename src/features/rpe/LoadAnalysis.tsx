@@ -9,14 +9,14 @@ import { fmtLong, fmtMedium } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { cx } from '@/lib/cx';
 import { Legend, LoadPanels, SERIES, WlGauge, ZONE_COLOR } from './LoadChart';
-import type { MatchLoad } from './loadReport';
+import { matchLoadOf, type MatchLoad } from './loadReport';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '@/db/db';
 import { useGames } from '@/db/hooks';
 import { useUI } from '@/store/ui';
 import { summarize } from '@/features/report/reportModel';
 import { mmss } from '@/features/live/liveModel';
-import { fmtInt } from '@/engine/int';
+import { fmtLoad, loadToIntScale } from '@/engine/int';
 import { intColor } from '@/lib/intColor';
 
 type Zone = 'high' | 'ok' | 'low';
@@ -365,7 +365,7 @@ function Explain({ windowDays }: { windowDays: number }) {
   );
 }
 
-/** Minuti e INT delle partite monitorate con la schermata live, per atleta (dalla più recente). */
+/** Minuti e carico delle partite monitorate con la schermata live, per atleta (dalla più recente). */
 function useAthleteGames(): Map<number, MatchLoad[]> {
   const teamId = useUI((x) => x.activeTeamId);
   const games = useGames();
@@ -379,7 +379,7 @@ function useAthleteGames(): Map<number, MatchLoad[]> {
       try {
         for (const p of summarize(r).players) {
           const list = m.get(p.id) ?? [];
-          list.push({ date: g.date, opponent: g.opponent, playedMs: p.playedMs, intAvg: Number.isFinite(p.intAvg) ? p.intAvg : null, intPeak: p.intPeak });
+          list.push(matchLoadOf(g, p));
           m.set(p.id, list);
         }
       } catch {
@@ -409,8 +409,8 @@ function AthleteGames({ games }: { games: MatchLoad[] }) {
               <div className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">minuti</div>
             </div>
             <div className="w-16 text-right">
-              <Num value={g.intAvg == null ? '–' : fmtInt(g.intAvg)} className="text-[18px]" style={{ color: g.intAvg == null ? undefined : intColor(g.intAvg) }} />
-              <div className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">INT medio</div>
+              <Num value={g.load == null ? '–' : fmtLoad(g.load)} className="text-[18px]" style={{ color: g.load == null ? undefined : intColor(loadToIntScale(g.load)) }} />
+              <div className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">carico</div>
             </div>
           </div>
         ))}

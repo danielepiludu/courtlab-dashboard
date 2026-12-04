@@ -2,10 +2,11 @@ import { surnameFirst } from '@/db/types';
 import { Sheet } from '@/components/ui/Sheet';
 import type { Player } from '@/db/types';
 import { INT_CONFIG } from '@/engine/intConfig';
-import { fmtInt, intLevel, lambdaPerMin, residual, tauBenchMin } from '@/engine/int';
+import { fmtInt, fmtLoad, intLevel, lambdaPerMin, referenceLoad, residual, tauBenchMin } from '@/engine/int';
+import { GAME } from '@/config';
 import { cx } from '@/lib/cx';
 import { intColor } from './PlayerCards';
-import { intNow, mmss, playerAcuteAt, restMs, type LiveState } from './liveModel';
+import { intNow, mmss, playerAcuteAt, playerLoadAt, restMs, type LiveState } from './liveModel';
 
 const min = (ms: number) => (ms / 60_000).toFixed(2);
 
@@ -38,7 +39,8 @@ export function IntDebugSheet({ open, onClose, v, now, players }: { open: boolea
       regime = 'c) recupero';
       detail = `uscita A ${s.acute.toFixed(3)} · τ ${tauBenchMin(s.playedMs).toFixed(1)}′ · ${mmss(restMs(s, now))}`;
     }
-    return { p, s, int, acute, regime, detail };
+    const load = (100 * playerLoadAt(s, v, now)) / referenceLoad(GAME.quarterMs, GAME.quarters);
+    return { p, s, int, acute, regime, detail, load };
   });
   return (
     <Sheet open={open} onClose={onClose} wide title="Debug INT" subtitle="Valori del calcolo in tempo reale (vista nascosta)">
@@ -48,6 +50,8 @@ export function IntDebugSheet({ open, onClose, v, now, players }: { open: boolea
         b) cronometro fermo: primi {c.stopGraceSec} s nessun recupero, poi A · exp(−t / {c.tauCourtStoppedMin}′) · c) panchina e d) intervalli: A · exp(−t / τ), τ = {c.tauBenchMin}′·(1 + {c.tauBenchTotalCoef}·min totali)
         <br />
         residuo R = min({c.residualMax}, {c.residualPerMin}·min totali) · INT = R + (1 − R)·A · campioni ogni {c.sampleEveryMs / 1000}s ({v.samples.length})
+        <br />
+        carico = ∫ INT dt in campo a cronometro in corso, 100 = tutti i {GAME.quarters} quarti senza uscire
       </div>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[700px] text-left text-[13px] tabular">
@@ -59,6 +63,7 @@ export function IntDebugSheet({ open, onClose, v, now, players }: { open: boolea
               <th className="pr-2 text-right">Acuto A</th>
               <th className="pr-2 text-right">Residuo R</th>
               <th className="pr-2 text-right">Picco</th>
+              <th className="pr-2 text-right">Carico</th>
               <th className="pr-2 text-right">Consec.</th>
               <th className="pr-2 text-right">Totali</th>
               <th className="pr-2 text-right">Ingr.</th>
@@ -67,7 +72,7 @@ export function IntDebugSheet({ open, onClose, v, now, players }: { open: boolea
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ p, s, int, acute, regime, detail }) => (
+            {rows.map(({ p, s, int, acute, regime, detail, load }) => (
               <tr key={p.id} className="border-b border-line/60">
                 <td className="py-1.5 pr-2 font-semibold">
                   #{p.number} {surnameFirst(p.name)}
@@ -79,6 +84,7 @@ export function IntDebugSheet({ open, onClose, v, now, players }: { open: boolea
                 <td className="pr-2 text-right">{acute.toFixed(3)}</td>
                 <td className="pr-2 text-right">{residual(s.playedMs).toFixed(3)}</td>
                 <td className="pr-2 text-right">{fmtInt(s.peak)}</td>
+                <td className="pr-2 text-right">{v.loadTracked ? fmtLoad(load) : '–'}</td>
                 <td className="pr-2 text-right">{min(s.stintMs)}′</td>
                 <td className="pr-2 text-right">{min(s.playedMs)}′</td>
                 <td className="pr-2 text-right">{s.entries}</td>
