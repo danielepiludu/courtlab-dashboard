@@ -87,3 +87,17 @@ describe('residuo e regole', () => {
     expect(intAfterPlay(5 * MIN, { ...INT_CONFIG, riseRate: 0.14 })).toBeGreaterThan(intAfterPlay(5 * MIN));
   });
 });
+
+describe('carico della partita', () => {
+  it('riferimento 100 = 4 quarti da 10′ interi senza uscire', async () => {
+    const { referenceLoad, loadIntegral, loadLevel, loadToIntScale, fmtLoad } = await import('./int');
+    const ref = referenceLoad(10 * 60_000, 4);
+    expect(ref / 60_000).toBeCloseTo(24.6, 1); // INT·min
+    // 10′ di fila da riposato ≈ 15
+    expect((100 * loadIntegral(0, 0, 0, 10 * 60_000)) / ref).toBeCloseTo(15, 0);
+    expect(loadIntegral(0.3, 0, 0, 0)).toBe(0);
+    expect(['Basso', 'Medio', 'Alto', 'Molto alto']).toEqual([5, 20, 40, 75].map(loadLevel));
+    expect([0, 15, 35, 60, 100, 130].map(loadToIntScale)).toEqual([0, 0.35, 0.6, 0.8, 1, 1]);
+    expect([fmtLoad(14.6), fmtLoad(Number.NaN)]).toEqual(['15', '–']);
+  });
+});

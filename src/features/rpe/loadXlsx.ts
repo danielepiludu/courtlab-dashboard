@@ -63,7 +63,7 @@ export function buildLoadSheets(r: LoadReport, colors: { bg: string; fg: string 
       'Zona',
       'Giorni sopra 1,3',
       'Giorni sotto 0,8',
-      ...(withGames ? ['Partite monitorate', 'Minuti giocati', 'INT medio', 'INT picco'] : []),
+      ...(withGames ? ['Partite monitorate', 'Minuti giocati', 'Carico medio (0-100)', 'INT picco'] : []),
     ]),
     ...r.athletes.map((a): Cell[] => [
       { value: surnameFirst(a.player.name), fontWeight: 'bold' },
@@ -83,7 +83,7 @@ export function buildLoadSheets(r: LoadReport, colors: { bg: string; fg: string 
         ? [
             num(a.matches.filter((m) => m.playedMs > 0).length),
             num(a.matches.length ? a.playedMs / 60_000 : null, '0.0'),
-            num(a.intAvg, '0.00'),
+            num(a.loadAvg == null ? null : Math.round(a.loadAvg), '0'),
             num(a.intPeak, '0.00'),
           ]
         : []),
@@ -139,13 +139,13 @@ export function buildLoadSheets(r: LoadReport, colors: { bg: string; fg: string 
   // 5. Partite monitorate
   if (withGames) {
     const partite: SheetData = [
-      H(['Data', 'Avversario', 'Atleta', 'Minuti giocati', 'INT medio', 'INT picco']),
+      H(['Data', 'Avversario', 'Atleta', 'Minuti giocati', 'Carico (0-100)', 'INT in campo', 'INT picco']),
       ...r.athletes
         .flatMap((a) => a.matches.map((m) => ({ a, m })))
         .sort((x, y) => x.m.date.localeCompare(y.m.date) || x.a.player.name.localeCompare(y.a.player.name))
-        .map(({ a, m }): Cell[] => [date(m.date), m.opponent, a.player.name, num(m.playedMs / 60_000, '0.0'), num(m.intAvg, '0.00'), num(m.intPeak, '0.00')]),
+        .map(({ a, m }): Cell[] => [date(m.date), m.opponent, a.player.name, num(m.playedMs / 60_000, '0.0'), num(m.load == null ? null : Math.round(m.load), '0'), num(m.intOnCourt, '0.00'), num(m.intPeak, '0.00')]),
     ];
-    sheets.push({ sheet: 'Partite', data: partite, columns: [{ width: 12 }, { width: 26 }, { width: 26 }, ...Array(3).fill({ width: 13 })], stickyRowsCount: 1 });
+    sheets.push({ sheet: 'Partite', data: partite, columns: [{ width: 12 }, { width: 26 }, { width: 26 }, ...Array(4).fill({ width: 13 })], stickyRowsCount: 1 });
   }
   return sheets;
 }

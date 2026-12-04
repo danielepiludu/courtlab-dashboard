@@ -5,16 +5,29 @@
 import { acwrZone, athleteSeries, entryTL, teamSeries, type AthleteDay, type TeamDay } from '@/engine/load';
 import { toLoadEntries } from '@/db/rpeRepo';
 import { compareSurname, tlMinutes, type Game, type GameReport, type Player, type RpeEntry, type Team, type TrainingSession } from '@/db/types';
-import { summarize } from '@/features/report/reportModel';
+import { summarize, type PlayerSummary } from '@/features/report/reportModel';
 
 export interface MatchLoad {
   date: string;
   opponent: string;
   /** minuti giocati (ms) */
   playedMs: number;
-  intAvg: number | null;
+  /** carico della partita 0–100 (null se non entrato o non calcolabile) */
+  load: number | null;
+  /** INT medio in campo 0–1 */
+  intOnCourt: number | null;
   intPeak: number;
 }
+
+/** Riga partita di un atleta dal riepilogo del resoconto. */
+export const matchLoadOf = (g: Pick<Game, 'date' | 'opponent'>, p: PlayerSummary): MatchLoad => ({
+  date: g.date,
+  opponent: g.opponent,
+  playedMs: p.playedMs,
+  load: p.playedMs > 0 && Number.isFinite(p.load) ? p.load : null,
+  intOnCourt: Number.isFinite(p.intOnCourt) ? p.intOnCourt : null,
+  intPeak: p.intPeak,
+});
 
 export interface AthleteLoad {
   player: Player;
@@ -37,7 +50,8 @@ export interface AthleteLoad {
   rows: { date: string; type: TrainingSession['type']; rpe: number | null; minutes: number; tl: number | null }[];
   matches: MatchLoad[];
   playedMs: number;
-  intAvg: number | null;
+  /** carico medio per partita giocata (0–100) */
+  loadAvg: number | null;
   intPeak: number | null;
 }
 
@@ -105,9 +119,9 @@ export function buildLoadReport(i: LoadReportInput): LoadReport {
     const series = athleteSeries(load, p.id!, i.windowDays).filter((d) => inRange(d.date, i.from, i.to));
     const matches: MatchLoad[] = summaries.flatMap(({ g, s }) => {
       const ps = s.players.find((x) => x.id === p.id);
-      return ps ? [{ date: g.date, opponent: g.opponent, playedMs: ps.playedMs, intAvg: Number.isFinite(ps.intAvg) ? ps.intAvg : null, intPeak: ps.intPeak }] : [];
+      return ps ? [matchLoadOf(g, ps)] : [];
     });
-    const intAvgs = matches.map((m) => m.intAvg).filter((v): v is number => v != null);
+    const loads = matches.map((m) => m.load).filter((v): v is number => v != null);
     return {
       player: p,
       answered: mine.length,
@@ -126,7 +140,7 @@ export function buildLoadReport(i: LoadReportInput): LoadReport {
       }),
       matches,
       playedMs: matches.reduce((a, m) => a + m.playedMs, 0),
-      intAvg: mean(intAvgs),
+      loadAvg: mean(loads),
       intPeak: matches.length ? Math.max(...matches.map((m) => m.intPeak)) : null,
     };
   });

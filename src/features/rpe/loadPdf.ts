@@ -7,7 +7,7 @@ import { surnameFirst } from '@/db/types';
 import type { jsPDF as JsPDF } from 'jspdf';
 import { contrast, darken, hexToRgb, normalizeHex } from '@/theme/color';
 import { LOAD_CONFIG, acwrZone } from '@/engine/load';
-import { fmtInt } from '@/engine/int';
+import { fmtInt, fmtLoad } from '@/engine/int';
 import { mmss } from '@/features/live/liveModel';
 import { APP } from '@/config';
 import { SESSION_TYPE_LABEL } from '@/db/types';
@@ -275,7 +275,7 @@ export async function buildLoadPdf(input: LoadPdfInput): Promise<JsPDF> {
     cols.push(
       { h: 'Partite', w: 12, v: (a) => (a.matches.length ? String(a.matches.filter((m) => m.playedMs > 0).length) : '–') },
       { h: 'Minuti', w: 13, v: (a) => (a.matches.length ? mmss(a.playedMs) : '–') },
-      { h: 'INT m.', w: 12, v: (a) => (a.intAvg == null ? '–' : fmtInt(a.intAvg)) },
+      { h: 'Carico m.', w: 14, v: (a) => (a.loadAvg == null ? '–' : fmtLoad(a.loadAvg)) },
     );
   const totalW = cols.reduce((t, c) => t + c.w, 0);
   const scale = (W - 2 * M) / totalW;
@@ -328,7 +328,7 @@ export async function buildLoadPdf(input: LoadPdfInput): Promise<JsPDF> {
   const notes = [
     'TL = RPE × minuti. Media personale = media dei TL dell\'atleta negli ultimi giorni della media mobile; Media squadra = media di tutti i TL della squadra',
     `nello stesso periodo; Work Load = TL del giorno ÷ media personale (senza RPE resta il valore precedente). Fascia ideale ${String(LOAD_CONFIG.lowerLimit).replace('.', ',')}–${String(LOAD_CONFIG.upperLimit).replace('.', ',')}.`,
-    'Risposte = sedute del periodo con RPE. Gg >1,3 = giorni con RPE e Work Load sopra 1,3.' + (withGames ? ' Partite, minuti e INT medio dalle partite monitorate con Courtlab.' : ''),
+    'Risposte = sedute del periodo con RPE. Gg >1,3 = giorni con RPE e Work Load sopra 1,3.' + (withGames ? ' Partite, minuti e carico medio per partita (0–100, 100 = tutti i 40 minuti senza uscire) dalle partite monitorate con Courtlab.' : ''),
   ];
   notes.forEach((l, i) => text(l, M, y + i * 3.8, { size: 7, color: C.muted }));
 
@@ -467,7 +467,7 @@ export async function buildLoadPdf(input: LoadPdfInput): Promise<JsPDF> {
         y += 5;
         for (const m of a.matches) {
           text(`${dm(m.date)}  vs ${m.opponent}`, M, y, { size: 8 });
-          text(`${mmss(m.playedMs)} min · INT medio ${m.intAvg == null ? '–' : fmtInt(m.intAvg)} · picco ${fmtInt(m.intPeak)}`, W - M, y, { size: 8, color: C.muted, align: 'right' });
+          text(`${mmss(m.playedMs)} min · carico ${m.load == null ? '–' : fmtLoad(m.load)} · INT campo ${m.intOnCourt == null ? '–' : fmtInt(m.intOnCourt)} · picco ${fmtInt(m.intPeak)}`, W - M, y, { size: 8, color: C.muted, align: 'right' });
           y += 4.6;
         }
       }

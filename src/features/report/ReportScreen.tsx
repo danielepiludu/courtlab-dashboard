@@ -2,7 +2,7 @@ import { surnameFirst } from '@/db/types';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Clock3, FileDown, MapPin, Plane, Repeat, Share2, Timer, Trash, TrendingUp, X } from 'lucide-react';
+import { Clock3, Flame, FileDown, MapPin, Plane, Repeat, Share2, Timer, Trash, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Segmented } from '@/components/ui/Chip';
 import { Num } from '@/components/ui/Num';
@@ -10,7 +10,8 @@ import { initialsOf } from '@/components/ui/Avatar';
 import { TeamLogo } from '@/components/TeamLogo';
 import { useMountTransition } from '@/components/ui/Sheet';
 import { db } from '@/db/db';
-import { fmtInt } from '@/engine/int';
+import { LOAD_LEVELS, fmtInt, fmtLoad, loadLevel, loadToIntScale } from '@/engine/int';
+import { INT_LEVELS } from '@/engine/intConfig';
 import { useBackClose } from '@/lib/backNav';
 import { fmtLong } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
@@ -19,14 +20,14 @@ import { toast } from '@/store/feedback';
 import { useUI } from '@/store/ui';
 import { teamLogoSrc } from '@/theme/apply';
 import { mmss } from '@/features/live/liveModel';
-import { IntBar, intColor } from '@/features/live/PlayerCards';
+import { intColor } from '@/features/live/PlayerCards';
 import { IntSparkline, type PeriodSpan } from './IntSparkline';
 import { askDeleteGame } from './deleteGame';
 import { summarize, type PlayerSummary } from './reportModel';
 import { logoForPdf, reportPdfFile } from './pdf';
 import { deliverFile } from '@/lib/deliver';
 
-type SortKey = 'minutes' | 'peak' | 'avg' | 'number';
+type SortKey = 'minutes' | 'load' | 'peak' | 'number';
 const OUTCOME = { W: 'Vittoria', L: 'Sconfitta', D: 'Pareggio' } as const;
 
 function Leader({ icon, label, p, value, photo }: { icon: React.ReactNode; label: string; p?: PlayerSummary; value: string; photo?: string }) {
@@ -49,7 +50,8 @@ function Leader({ icon, label, p, value, photo }: { icon: React.ReactNode; label
 
 function PlayerRow({ p, photo, durationMs, marks, spans }: { p: PlayerSummary; photo?: string; durationMs: number; marks: { t: number; label: string }[]; spans: PeriodSpan[] }) {
   const peakC = intColor(p.intPeak);
-  const avgC = intColor(p.intAvg);
+  const onC = intColor(p.intOnCourt);
+  const loadC = intColor(loadToIntScale(p.load));
   return (
     <div className="card grid gap-x-4 gap-y-2 p-3 sm:grid-cols-[minmax(170px,1.1fr)_minmax(250px,1.4fr)_minmax(160px,1fr)] sm:items-center">
       <div className="flex min-w-0 items-center gap-3">
@@ -63,7 +65,7 @@ function PlayerRow({ p, photo, durationMs, marks, spans }: { p: PlayerSummary; p
           <b className="block truncate text-[15px] leading-tight">{surnameFirst(p.name)}</b>
           <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-bold text-ink-muted">
             {p.starter && <span className="rounded bg-white/10 px-1.5">Titolare</span>}
-            {p.playedMs === 0 && <span className="rounded bg-white/5 px-1.5 text-ink-faint">Non entrato</span>}
+            {p.playedMs === 0 ? <span className="rounded bg-white/5 px-1.5 text-ink-faint">Non entrato</span> : <span>{p.entries === 1 ? '1 ingresso' : `${p.entries} ingressi`}</span>}
           </div>
         </div>
       </div>
@@ -72,13 +74,13 @@ function PlayerRow({ p, photo, durationMs, marks, spans }: { p: PlayerSummary; p
           <div className="text-[9.5px] font-bold uppercase text-ink-muted">Minuti</div>
           <Num value={mmss(p.playedMs)} className="text-[20px]" />
         </div>
-        <div className="rounded-lg bg-black/30 px-2 py-1.5 ring-1 ring-white/5">
-          <div className="text-[9.5px] font-bold uppercase text-ink-muted">Ingressi</div>
-          <Num value={p.entries} className="text-[20px]" />
+        <div className="rounded-lg bg-black/30 px-2 py-1.5 ring-1 ring-white/5" title={Number.isFinite(p.load) ? `Carico ${loadLevel(p.load).toLowerCase()}` : undefined}>
+          <div className="text-[9.5px] font-bold uppercase text-ink-muted">Carico</div>
+          <Num value={p.playedMs ? fmtLoad(p.load) : '–'} className="text-[20px]" style={{ color: p.playedMs && Number.isFinite(p.load) ? loadC : undefined }} />
         </div>
         <div className="rounded-lg bg-black/30 px-2 py-1.5 ring-1 ring-white/5">
-          <div className="text-[9.5px] font-bold uppercase text-ink-muted">INT medio</div>
-          <Num value={Number.isNaN(p.intAvg) ? '–' : fmtInt(p.intAvg)} className="text-[20px]" style={{ color: avgC }} />
+          <div className="text-[9.5px] font-bold uppercase text-ink-muted">INT campo</div>
+          <Num value={Number.isFinite(p.intOnCourt) ? fmtInt(p.intOnCourt) : '–'} className="text-[20px]" style={{ color: Number.isFinite(p.intOnCourt) ? onC : undefined }} />
         </div>
         <div className="rounded-lg bg-black/30 px-2 py-1.5 ring-1 ring-white/5">
           <div className="text-[9.5px] font-bold uppercase text-ink-muted">INT picco</div>
@@ -86,6 +88,19 @@ function PlayerRow({ p, photo, durationMs, marks, spans }: { p: PlayerSummary; p
         </div>
       </div>
       <IntSparkline series={p.series} durationMs={durationMs} marks={marks} spans={spans} height={46} className="block" />
+    </div>
+  );
+}
+
+function Scale({ items }: { items: { label: string; range: string; color: string }[] }) {
+  return (
+    <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 sm:grid-cols-4">
+      {items.map((x) => (
+        <span key={x.label} className="flex items-center gap-1.5 text-[12px]">
+          <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: x.color }} />
+          <b className="text-ink">{x.label}</b> <span className="tabular text-ink-faint">{x.range}</span>
+        </span>
+      ))}
     </div>
   );
 }
@@ -134,8 +149,8 @@ export function ReportScreen() {
   const players = useMemo(() => {
     if (!summary) return [];
     const list = [...summary.players];
+    if (sort === 'load') list.sort((a, b) => (b.load || 0) - (a.load || 0) || b.playedMs - a.playedMs);
     if (sort === 'peak') list.sort((a, b) => b.intPeak - a.intPeak);
-    if (sort === 'avg') list.sort((a, b) => (b.intAvg || 0) - (a.intAvg || 0));
     if (sort === 'number') list.sort((a, b) => Number(a.number || 999) - Number(b.number || 999));
     return list;
   }, [summary, sort]);
@@ -249,7 +264,7 @@ export function ReportScreen() {
                   {/* Migliori */}
                   <div className="mt-4 grid gap-2 sm:grid-cols-3">
                     <Leader icon={<Clock3 size={13} />} label="Più minuti" p={summary.leaders.minutes} value={summary.leaders.minutes ? mmss(summary.leaders.minutes.playedMs) : '–'} photo={summary.leaders.minutes && data?.photos[summary.leaders.minutes.id]} />
-                    <Leader icon={<TrendingUp size={13} />} label="INT di picco" p={summary.leaders.peak} value={summary.leaders.peak ? fmtInt(summary.leaders.peak.intPeak) : '–'} photo={summary.leaders.peak && data?.photos[summary.leaders.peak.id]} />
+                    <Leader icon={<Flame size={13} />} label="Carico più alto" p={summary.leaders.load} value={summary.leaders.load ? fmtLoad(summary.leaders.load.load) : '–'} photo={summary.leaders.load && data?.photos[summary.leaders.load.id]} />
                     <Leader icon={<Repeat size={13} />} label="Più ingressi" p={summary.leaders.entries} value={summary.leaders.entries ? String(summary.leaders.entries.entries) : '–'} photo={summary.leaders.entries && data?.photos[summary.leaders.entries.id]} />
                   </div>
 
@@ -262,8 +277,8 @@ export function ReportScreen() {
                       onChange={setSort}
                       options={[
                         { value: 'minutes', label: 'Minuti' },
+                        { value: 'load', label: 'Carico' },
                         { value: 'peak', label: 'Picco' },
-                        { value: 'avg', label: 'Medio' },
                         { value: 'number', label: 'Numero' },
                       ]}
                     />
@@ -277,11 +292,14 @@ export function ReportScreen() {
                   {/* Legenda */}
                   <div className="mt-5 grid gap-3 rounded-2xl bg-surface p-4 text-[12.5px] leading-relaxed text-ink-muted sm:grid-cols-2">
                     <div>
-                      <b className="text-ink">INT</b>: carico di fatica dello stint (0 fresco, 1 massimo). <b className="text-ink">Medio</b> = media sull'intera partita, campo e panchina;{' '}
-                      <b className="text-ink">picco</b> = valore massimo raggiunto.
-                      <IntBar value={1} height={6} style={{ marginTop: 8 }} />
+                      <b className="text-ink">Carico (0–100)</b>: quanto è costata la partita. Sono i minuti in campo pesati per l'INT del momento: <b className="text-ink">100</b> = tutti i 40 minuti senza mai uscire. A parità di minuti è più alto per chi li ha giocati di fila: 10 minuti di fila ≈ 15, gli stessi 10 in due volte da 5 ≈ 8.
+                      <Scale items={LOAD_LEVELS.map((l, i) => ({ label: l.label, range: i < LOAD_LEVELS.length - 1 ? `${l.from}–${LOAD_LEVELS[i + 1].from}` : `oltre ${l.from}`, color: intColor(loadToIntScale(l.from + 1)) }))} />
                     </div>
                     <div>
+                      <b className="text-ink">INT (0–1)</b>: fatica del momento, sale col tempo in campo di fila e cala in panchina. <b className="text-ink">Campo</b> = media mentre giocava (quanto erano duri i suoi minuti); <b className="text-ink">picco</b> = valore massimo.
+                      <Scale items={INT_LEVELS.map((l, i) => ({ label: l.label, range: i < INT_LEVELS.length - 1 ? `${fmtInt(l.from)}–${fmtInt(INT_LEVELS[i + 1].from)}` : `oltre ${fmtInt(l.from)}`, color: intColor(l.from + 0.01) }))} />
+                    </div>
+                    <div className="sm:col-span-2">
                       <b className="text-ink">Grafico</b>: andamento dell'INT dall'inizio alla fine della partita. Le fasce colorate sono i momenti in campo, le linee tratteggiate l'inizio di ogni periodo.
                     </div>
                   </div>
