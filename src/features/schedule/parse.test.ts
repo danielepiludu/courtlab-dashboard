@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_RULES, buildGrid, overlaps, parseCell, planWeek, weekKey, type PdfExtract, type PdfText } from './parse';
+import { DEFAULT_RULES, buildGrid, kindOf, labelKey, overlaps, parseCell, planWeek, ruleFor, weekKey, type PdfExtract, type PdfText } from './parse';
 import { calendarEvents, eventsToIcs } from './scheduleRepo';
 import type { ScheduleEvent } from '@/db/types';
 
@@ -147,6 +147,32 @@ describe('orario settimanale: formato con gruppi a lettere (GR F, GR L, Gr Rosso
       '2026-12-11 18:00-19:00 U17 ECC palestra',
       '2026-12-11 19:00-20:30 U17 ECC tecnico RPE90',
     ]);
+  });
+});
+
+describe('orario settimanale: scritte in formati diversi', () => {
+  it('pesi: GR / Gruppo + numero o lettera, PF, PESI', () => {
+    for (const x of ['GR1', 'GR 2', 'Gr F', 'GR.L', 'GR-F', 'GRF', 'G1', 'Gruppo A', 'gruppo 2', 'GR F+L', 'GR1+GR2']) expect([x, kindOf(x)]).toEqual([x, 'gr']);
+    for (const x of ['PF', 'pf', 'PF GR L', 'Pesi', 'PF gruppo 1']) expect([x, kindOf(x)]).toEqual([x, 'pf']);
+  });
+  it('tecnico: BK, gruppi a colori, niente scritto, altre parole', () => {
+    for (const x of ['BK', 'bk', 'BK + PF', 'Basket', 'Rosso', 'Blu', 'Gr Rosso', 'GR BLU', 'Gruppo Rosso', 'Rossi', 'Bianchi', 'Neri', '', 'tiro', 'Grandi'])
+      expect([x, kindOf(x)]).toEqual([x, 'tech']);
+    expect(kindOf('IND')).toBe('ind');
+  });
+  it('scritta dopo l\'orario', () => {
+    expect(parseCell(['15.45/16.45 GR F', '16.45/18.15 BK', '12.00/13.00 tiro', 'Palestra A'])).toEqual([
+      { start: '15:45', end: '16:45', prefix: '', note: 'GR F', kind: 'gr', venue: 'Palestra A' },
+      { start: '16:45', end: '18:15', prefix: '', note: 'BK', kind: 'tech', venue: 'Palestra A' },
+      { start: '12:00', end: '13:00', prefix: '', note: 'tiro', kind: 'tech', venue: 'Palestra A' },
+    ]);
+  });
+  it('nomi delle squadre in varianti diverse', () => {
+    for (const x of ['U17 ECC', 'u17 ecc', 'U17  Ecc.', 'Under 17 Eccellenza', 'U 17 ECCELLENZA']) expect(labelKey(x)).toBe('U17 ECC');
+    expect(labelKey('SERIE C U19ECC')).toBe('SERIE C U19ECC');
+    expect(ruleFor(DEFAULT_RULES, 'Under 17 Eccellenza')).toEqual(DEFAULT_RULES['U17 ECC']);
+    expect(ruleFor({ 'U17 ECCELLENZA': { mode: 'gym' } }, 'U17 Ecc')).toEqual({ mode: 'gym' });
+    expect(ruleFor(DEFAULT_RULES, 'U17 SILVER')).toBeUndefined();
   });
 });
 

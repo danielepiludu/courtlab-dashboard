@@ -9,7 +9,7 @@ import { fmtLong, todayISO } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { cx } from '@/lib/cx';
 import { toast } from '@/store/feedback';
-import { buildGrid, labelKey, overlaps, planWeek, weekKey, type PlannedEvent, type RuleMode, type ScheduleGrid, type ScheduleRules } from './parse';
+import { buildGrid, labelKey, overlaps, ruleFor, planWeek, weekKey, type PlannedEvent, type RuleMode, type ScheduleGrid, type ScheduleRules } from './parse';
 import { calendarEvents, eventsToIcs, loadRules, saveRules, saveWeek } from './scheduleRepo';
 import { PushPanel } from './PushPanel';
 import { isStaleChunkError } from '@/lib/staleChunk';
@@ -82,7 +82,10 @@ export function ScheduleImportSheet({ open, onClose, teamId }: { open: boolean; 
   const changeRule = (label: string, patch: Partial<ScheduleRules[string]>) => {
     if (!rules) return;
     const k = labelKey(label);
-    const next = { ...rules, [k]: { ...(rules[k] ?? { mode: 'none' }), ...patch } };
+    const next: ScheduleRules = {};
+    // la regola salvata con una variante dell'etichetta passa alla forma normalizzata
+    for (const [key, r] of Object.entries(rules)) if (labelKey(key) !== k) next[key] = r;
+    next[k] = { ...(ruleFor(rules, label) ?? { mode: 'none' }), ...patch };
     if (next[k].mode === 'none') delete next[k];
     setRules(next);
     void saveRules(next);
@@ -238,7 +241,7 @@ export function ScheduleImportSheet({ open, onClose, teamId }: { open: boolean; 
           {editRules && rules && (
             <div className="overflow-hidden rounded-2xl bg-surface">
               {grid.rows.map((r) => {
-                const rule = rules[labelKey(r.label)];
+                const rule = ruleFor(rules, r.label);
                 const mode = rule?.mode ?? 'none';
                 return (
                   <div key={r.label} className="border-t border-white/[.05] px-3 py-2 first:border-t-0">

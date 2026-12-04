@@ -29,6 +29,8 @@ export interface Slot {
   end: string;
   /** "GR1", "BK", "Rosso"… ('' se solo l'orario) */
   prefix: string;
+  /** testo dopo l'orario, es. "tiro" */
+  note?: string;
   kind: SlotKind;
   venue: string;
 }
@@ -68,8 +70,24 @@ const norm = (s: string) =>
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
     .trim();
-/** Etichetta della squadra normalizzata (maiuscole, spazi singoli) per abbinare le regole. */
-export const labelKey = (s: string) => s.replace(/\s+/g, ' ').trim().toUpperCase();
+const upper = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
+/**
+ * Etichetta della squadra normalizzata per abbinare le regole: maiuscole, spazi singoli e varianti
+ * comuni ricondotte a una ("Under 17 Eccellenza", "U 17 Ecc." → "U17 ECC").
+ */
+export const labelKey = (s: string) =>
+  upper(s)
+    .replace(/[._]/g, ' ')
+    .replace(/\bUNDER\s*(\d{2})\b/g, 'U$1')
+    .replace(/\bU\s+(\d{2})\b/g, 'U$1')
+    .replace(/\bECCELLENZA\b/g, 'ECC')
+    .replace(/\s+/g, ' ')
+    .trim();
+/** Regola di una riga dell'orario (anche se salvata con una variante dell'etichetta). */
+export const ruleFor = (rules: ScheduleRules, label: string): TeamRule | undefined => {
+  const k = labelKey(label);
+  return rules[k] ?? Object.entries(rules).find(([key]) => labelKey(key) === k)?.[1];
+};
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const toMin = (hhmm: string) => +hhmm.slice(0, 2) * 60 + +hhmm.slice(3, 5);
@@ -172,19 +190,24 @@ export function buildGrid(ex: PdfExtract, today: string): ScheduleGrid | null {
 
 const TIME = /(\d{1,2})[.:](\d{2})\s*[/\-–]\s*(\d{1,2})[.:](\d{2})/;
 const hm = (h: string, m: string) => `${pad(+h)}:${m}`;
+/** Colori dei gruppi dell'allenamento tecnico (squadra divisa in due: Rosso/Blu…). */
+const COLOR = /\b(ROSS[OIA]|BLU|BIANC(O|HI)|NER[OI]|VERD[EI]|GIALL[OI]|ARANCIO(NE|NI)?|VIOLA|GRIGI|GRIGIO|AZZURR[OI]|CELESTI?)\b/;
 /**
- * Tipo di blocco dal prefisso:
- * - palestra a gruppi: "GR1", "GR 1", "GR F", "GR L" (numero o lettera del gruppo)
- * - preparazione fisica: "PF", anche di un gruppo ("PF GR L")
- * - tecnico: "BK", gruppi a colori ("Rosso", "Gr Rosso", "Gr Blu"), "BK + PF", solo orario
+ * Tipo di blocco dalla scritta accanto all'orario (senza dipendere dal formato esatto):
+ * - tecnico: BK (anche "BK + PF"), gruppi a colori ("Rosso", "Gr Rosso", "Gruppo Blu"), niente scritto,
+ *   qualsiasi altra parola ("tiro")
+ * - preparazione fisica: PF o PESI ("PF", "PF GR L")
+ * - pesi a gruppi: GR / Gruppo + numero o lettera ("GR1", "GR 2", "GR F", "GR.L", "Gruppo A", "G1", "GR F+L")
+ * - individuale: IND (non si segna)
  */
-const kindOf = (prefix: string): SlotKind => {
-  const p = prefix.replace(/\s+/g, ' ').trim().toUpperCase();
-  if (p === 'IND') return 'ind';
-  if (/^PF\b/.test(p)) return 'pf';
-  if (/^GR ?(\d+|[A-Z])?$/.test(p)) return 'gr';
+export function kindOf(text: string): SlotKind {
+  const p = upper(text).replace(/[^A-Z0-9+]+/g, ' ').trim();
+  if (/^IND\b/.test(p)) return 'ind';
+  if (/\bBK\b|\bBASKET\b|\bTECNIC/.test(p) || COLOR.test(p)) return 'tech';
+  if (/\b(PF|PESI)\b/.test(p)) return 'pf';
+  if (/^(GR|GRUPP[OI])\b|^GR?\d|^GR[A-Z]\b/.test(p)) return 'gr';
   return 'tech';
-};
+}
 /** Righe che non sono impianti: partite ("Prato - DB"), orari di gara ("18.00"), sigle ("U14G"). */
 const notVenue = (s: string) => /\s[-–]\s/.test(s) || /^\d{1,2}[.:]\d{2}$/.test(s) || /^U\d{2}[A-Z]?$/i.test(s) || /^U\d{2}\s+(silver|gold|ecc)/i.test(s);
 
@@ -196,9 +219,11 @@ export function parseCell(lines: string[]): Slot[] {
     const m = TIME.exec(line);
     if (m) {
       const prefix = line.slice(0, m.index).trim();
+      const note = line.slice(m.index + m[0].length).trim();
       const start = hm(m[1], m[2]);
       const end = hm(m[3], m[4]);
-      if (toMin(end) > toMin(start)) slots.push({ start, end, prefix, kind: kindOf(prefix), venue: '', at });
+      // la scritta può stare prima dell'orario ("GR F 15.45/16.45") o dopo ("15.45/16.45 GR F")
+      if (toMin(end) > toMin(start)) slots.push({ start, end, prefix, ...(note && { note }), kind: kindOf(prefix || note), venue: '', at });
       return;
     }
     if (line && !notVenue(line)) venues.push({ at, name: line.replace(/([a-zA-Z])(\d)/g, '$1 $2').replace(/\s+/g, ' ').trim() });
@@ -217,7 +242,7 @@ function chains(slots: Slot[]): Slot[][] {
   }
   return out;
 }
-const fmtSlot = (s: Slot) => `${s.prefix ? `${s.prefix} ` : ''}${s.start.replace(':', '.')}/${s.end.replace(':', '.')}`;
+const fmtSlot = (s: Slot) => `${s.prefix ? `${s.prefix} ` : ''}${s.start.replace(':', '.')}/${s.end.replace(':', '.')}${s.note ? ` ${s.note}` : ''}`;
 
 export const DEFAULT_RULES: ScheduleRules = {
   'U17 ECC': { mode: 'all', rpe: true },
@@ -234,7 +259,7 @@ export const DEFAULT_RULES: ScheduleRules = {
 export function planWeek(grid: ScheduleGrid, rules: ScheduleRules): PlannedEvent[] {
   const out: PlannedEvent[] = [];
   for (const row of grid.rows) {
-    const rule = rules[labelKey(row.label)];
+    const rule = ruleFor(rules, row.label);
     if (!rule || rule.mode === 'none') continue;
     row.cells.forEach((lines, day) => {
       const date = grid.dates[day];
