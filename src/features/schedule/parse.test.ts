@@ -106,6 +106,50 @@ describe('orario settimanale: impegni con le mie regole', () => {
   });
 });
 
+describe('orario settimanale: formato con gruppi a lettere (GR F, GR L, Gr Rosso)', () => {
+  const nuovo = extract(
+    [
+      {
+        label: 'U17 ECC',
+        cells: [
+          ['GR F 15.45/16.45', 'BK 16.45/18.15', 'Palestra A'],
+          ['GR L 15.30/16.30', 'BK 16.30/17.00', 'Palestra A'],
+          ['PF GR L 17.30/18.30', 'Gr Rosso 19.30/21.00', 'Gr Blu 19.30/21.00', 'Campo'],
+          ['15.00/17.00', 'Campo 1'],
+          ['GR F 18.00/19.00', 'BK 19.00/20.30', 'Palestra A'],
+          ['Zeta - DB', '18.30'],
+          E,
+        ],
+      },
+      { label: 'U17 GOLD', cells: [['12.00/13.00 tiro', 'Palestra A', 'BK 19.30/21.00', 'Campo 2'], E, ['GR1 15.45/16.30', 'GR2 16.30/17.15', 'Palestra A'], E, E, E, E] },
+      { label: 'U14', cells: [['16.30/18.00', 'Campo 3'], E, E, ['BK + PF 15.00/17.00', 'Campo 2'], E, E, ['U14G', 'Eta - DB', '11.30']] },
+    ],
+    ['07/12', '08/12', '09/12', '10/12', '11/12', '12/12', '13/12'],
+  );
+  it('tipi dei blocchi', () => {
+    const k = (line: string) => parseCell([line])[0].kind;
+    expect(['GR F 15.45/16.45', 'GR L 15.30/16.30', 'GRF 15.30/16.30', 'GR1 15.30/16.15', 'GR 1 15.30/16.30'].map(k)).toEqual(['gr', 'gr', 'gr', 'gr', 'gr']);
+    expect(['PF 19.15/20.15', 'PF GR L 17.30/18.30'].map(k)).toEqual(['pf', 'pf']);
+    expect(['BK 16.45/18.15', 'Gr Rosso 19.30/21.00', 'Gr Blu 19.30/21.00', 'Rosso 19.00/20.30', 'BK + PF 15.00/17.00', '12.00/13.00 tiro'].map(k)).toEqual(['tech', 'tech', 'tech', 'tech', 'tech', 'tech']);
+  });
+  it('palestra e tecnici separati; Rosso/Blu in parallelo = un tecnico da 90′', () => {
+    const plan = planWeek(buildGrid(nuovo, '2026-12-04')!, DEFAULT_RULES);
+    expect(plan.filter((e) => e.selected).map((e) => `${e.date} ${e.start}-${e.end} ${e.group} ${e.kind}${e.rpe ? ` RPE${e.minutes}` : ''}`)).toEqual([
+      '2026-12-07 15:45-16:45 U17 ECC palestra',
+      '2026-12-07 16:45-18:15 U17 ECC tecnico RPE90',
+      '2026-12-08 15:30-16:30 U17 ECC palestra',
+      '2026-12-08 16:30-17:00 U17 ECC tecnico RPE30',
+      '2026-12-09 15:45-17:15 U17 GOLD palestra',
+      '2026-12-09 17:30-18:30 U17 ECC palestra',
+      '2026-12-09 19:30-21:00 U17 ECC tecnico RPE90',
+      '2026-12-10 15:00-17:00 U17 ECC tecnico RPE120',
+      '2026-12-10 15:00-17:00 U14 tecnico',
+      '2026-12-11 18:00-19:00 U17 ECC palestra',
+      '2026-12-11 19:00-20:30 U17 ECC tecnico RPE90',
+    ]);
+  });
+});
+
 describe('calendario del telefono (.ics)', () => {
   const ev = (p: Partial<ScheduleEvent>): ScheduleEvent => ({ teamId: 1, week: '2026-11-30', date: '2026-12-01', start: '18:15', end: '20:00', group: 'U17 ECC', kind: 'tecnico', venue: 'Campo 1', detail: '18.15/20.00', minutes: 105, rpe: true, createdAt: 0, updatedAt: 0, ...p });
   const both = [ev({}), ev({ kind: 'palestra', rpe: false, start: '15:30', end: '17:00', detail: 'GR1, GR2' })];

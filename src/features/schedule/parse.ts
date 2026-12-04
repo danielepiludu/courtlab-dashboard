@@ -172,11 +172,17 @@ export function buildGrid(ex: PdfExtract, today: string): ScheduleGrid | null {
 
 const TIME = /(\d{1,2})[.:](\d{2})\s*[/\-–]\s*(\d{1,2})[.:](\d{2})/;
 const hm = (h: string, m: string) => `${pad(+h)}:${m}`;
+/**
+ * Tipo di blocco dal prefisso:
+ * - palestra a gruppi: "GR1", "GR 1", "GR F", "GR L" (numero o lettera del gruppo)
+ * - preparazione fisica: "PF", anche di un gruppo ("PF GR L")
+ * - tecnico: "BK", gruppi a colori ("Rosso", "Gr Rosso", "Gr Blu"), "BK + PF", solo orario
+ */
 const kindOf = (prefix: string): SlotKind => {
-  const p = prefix.replace(/\s+/g, '').toUpperCase();
-  if (/^GR\d*$/.test(p)) return 'gr';
-  if (p === 'PF') return 'pf';
+  const p = prefix.replace(/\s+/g, ' ').trim().toUpperCase();
   if (p === 'IND') return 'ind';
+  if (/^PF\b/.test(p)) return 'pf';
+  if (/^GR ?(\d+|[A-Z])?$/.test(p)) return 'gr';
   return 'tech';
 };
 /** Righe che non sono impianti: partite ("Prato - DB"), orari di gara ("18.00"), sigle ("U14G"). */
