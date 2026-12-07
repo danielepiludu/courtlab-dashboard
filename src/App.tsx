@@ -21,7 +21,7 @@ import { SPLASH_MIN_MS } from '@/config';
 import { initSync } from '@/cloud/sync';
 import { useReminderAlarm } from '@/features/schedule/useReminderAlarm';
 import { useRpeEventLink } from '@/features/schedule/useRpeEventLink';
-import { refreshPushSubscription } from '@/cloud/push';
+import { usePushKeeper } from '@/cloud/usePushKeeper';
 import { installStaleChunkReload } from '@/lib/staleChunk';
 
 // nuova versione pubblicata con l'app aperta: si ricarica invece di dare errore
@@ -63,7 +63,7 @@ function ReminderAlarm() {
   useReminderAlarm();
   // tocco sulla notifica "Manda l'RPE" e iscrizione alle notifiche sempre aggiornata
   useRpeEventLink();
-  useEffect(() => void refreshPushSubscription(), []);
+  usePushKeeper();
   return null;
 }
 

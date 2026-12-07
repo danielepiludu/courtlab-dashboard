@@ -154,6 +154,12 @@ Orario (o Impostazioni → Notifiche RPE) → *Come si configura* guida passo pa
 4. Sul telefono: *Attiva su questo dispositivo* e *Prova*. Su iPhone serve Courtlab aggiunta alla schermata Home.
 
 Il service worker carica `public/push-sw.js` (notifica e tocco → `?rpeEvent=<id>`).
+
+**Collegamento sempre attivo** (dalla v2.16, con `schema.sql` rieseguito):
+- All'avvio, al ritorno in primo piano e online l'app controlla il telefono (`ensurePush`): se ha perso l'iscrizione, se il server non lo conosce o se il servizio di notifiche ha rifiutato l'indirizzo, lo rifà e lo registra senza tocchi. La scelta resta salvata (`localStorage courtlab-push`): solo *Disattiva* la spegne.
+- Un indirizzo rifiutato (404/410) non si perde: la funzione lo toglie e il trigger `push_keep_gone` lo conserva in `push_gone` per 60 giorni. Se nessun altro dispositivo l'ha ricevuta, la notifica appena tentata si ritenta quando il telefono si ricollega (entro la mezz'ora dalla fine).
+- Se il telefono cambia indirizzo ad app chiusa, il service worker (`pushsubscriptionchange`) ne fa uno nuovo e lo comunica con `push_resubscribe` (il vecchio indirizzo fa da prova).
+- Se serve un tocco (permesso tolto, notifiche bloccate, database da aggiornare) compare un avviso in Home.
 - Codice: `src/features/schedule/` (`parse.ts` funzioni pure con test, `pdfExtract.ts`, `scheduleRepo.ts`). Dati nella tabella `events` (Dexie v7), inclusi in backup e sincronizzazione. **Dopo l'aggiornamento va rieseguito `supabase/schema.sql`**: d'ora in poi i nuovi tipi di dati non richiedono più di rieseguirlo; finché non lo si fa, il resto si sincronizza normalmente e gli impegni restano in attesa.
 
 ## Antropometria e test fisici
