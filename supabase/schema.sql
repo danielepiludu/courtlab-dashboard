@@ -212,6 +212,43 @@ revoke all on public.push_log from anon, authenticated;
 
 grant select, insert, update, delete on public.push_subscriptions, public.push_config, public.push_log to service_role;
 
+-- dispositivi che il servizio di notifiche ha rifiutato (indirizzo scaduto o cambiato dal telefono):
+-- restano qui 60 giorni, così l'app e il telefono possono ricollegarli da soli
+create table if not exists public.push_gone (
+  endpoint   text primary key,
+  owner      uuid not null references auth.users (id) on delete cascade,
+  tz         text,
+  app_url    text,
+  device     text,
+  gone_at    timestamptz not null default now()
+);
+alter table public.push_gone enable row level security;
+revoke all on public.push_gone from anon, authenticated;
+grant select, insert, update, delete on public.push_gone to service_role;
+
+-- la funzione toglie un dispositivo rifiutato (404/410): lo si conserva in push_gone
+create or replace function public.push_keep_gone()
+returns trigger
+language plpgsql
+as $$
+begin
+  if current_user = 'service_role' then
+    insert into public.push_gone (endpoint, owner, tz, app_url, device)
+    values (old.endpoint, old.owner, old.tz, old.app_url, old.device)
+    on conflict (endpoint) do update set gone_at = now();
+    -- nessun altro dispositivo: la notifica appena tentata non è arrivata a nessuno,
+    -- si ritenta appena il telefono si ricollega (entro la mezz'ora dalla fine dell'allenamento)
+    if not exists (select 1 from public.push_subscriptions where owner = old.owner) then
+      delete from public.push_log where owner = old.owner and sent_at > now() - interval '5 minutes';
+    end if;
+  end if;
+  return old;
+end;
+$$;
+drop trigger if exists push_keep_gone on public.push_subscriptions;
+create trigger push_keep_gone after delete on public.push_subscriptions
+  for each row execute function public.push_keep_gone();
+
 -- data + ora locali → istante (null se non validi)
 create or replace function public.courtlab_ts(p_date text, p_hm text, p_tz text)
 returns timestamptz
@@ -293,6 +330,39 @@ begin
     case when p_app_url ~ '^https://' then left(p_app_url, 300) end,
     left(p_device, 120)
   );
+  delete from public.push_gone where endpoint = p_endpoint;
+end;
+$$;
+
+-- il telefono ha cambiato indirizzo per le notifiche (dal service worker, senza accesso):
+-- il nuovo prende il posto del vecchio, che fa da prova perché lo conoscono solo il telefono e il server
+create or replace function public.push_resubscribe(p_old_endpoint text, p_endpoint text, p_p256dh text, p_auth text)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v record;
+begin
+  if p_old_endpoint is null or p_endpoint !~ '^https://' or length(p_endpoint) > 1000 or coalesce(p_p256dh, '') = '' or coalesce(p_auth, '') = '' then
+    return false;
+  end if;
+  if p_old_endpoint = p_endpoint then
+    return exists (select 1 from public.push_subscriptions where endpoint = p_endpoint);
+  end if;
+  select owner, tz, app_url, device into v from public.push_subscriptions where endpoint = p_old_endpoint;
+  if not found then
+    select owner, tz, app_url, device into v from public.push_gone where endpoint = p_old_endpoint and gone_at > now() - interval '60 days';
+  end if;
+  if not found then
+    return false;
+  end if;
+  delete from public.push_subscriptions where endpoint in (p_old_endpoint, p_endpoint);
+  insert into public.push_subscriptions (endpoint, owner, p256dh, auth, tz, app_url, device)
+  values (p_endpoint, v.owner, p_p256dh, p_auth, coalesce(v.tz, 'Europe/Rome'), v.app_url, v.device);
+  delete from public.push_gone where endpoint in (p_old_endpoint, p_endpoint) or gone_at < now() - interval '60 days';
+  return true;
 end;
 $$;
 
@@ -323,7 +393,10 @@ begin
     'function', exists (select 1 from public.push_config where vapid_public is not null and function_url is not null),
     'cron', v_cron,
     'devices', (select count(*) from public.push_subscriptions where owner = auth.uid()),
-    'this_device', p_endpoint is not null and exists (select 1 from public.push_subscriptions where endpoint = p_endpoint and owner = auth.uid())
+    'this_device', p_endpoint is not null and exists (select 1 from public.push_subscriptions where endpoint = p_endpoint and owner = auth.uid()),
+    -- indirizzo di questo dispositivo rifiutato dal servizio di notifiche: va rifatto
+    'this_device_gone', p_endpoint is not null and exists (select 1 from public.push_gone where endpoint = p_endpoint and owner = auth.uid()),
+    'v', 2
   );
 end;
 $$;
@@ -334,10 +407,13 @@ revoke all on function public.push_claim() from public;
 revoke all on function public.push_subscribe(text, text, text, text, text, text) from public;
 revoke all on function public.push_unsubscribe(text) from public;
 revoke all on function public.push_status(text) from public;
+revoke all on function public.push_resubscribe(text, text, text, text) from public;
+revoke all on function public.push_keep_gone() from public;
 grant execute on function public.push_claim() to service_role;
 grant execute on function public.push_subscribe(text, text, text, text, text, text) to authenticated;
 grant execute on function public.push_unsubscribe(text) to authenticated;
 grant execute on function public.push_status(text) to authenticated;
+grant execute on function public.push_resubscribe(text, text, text, text) to anon, authenticated;
 
 -- pianificatore: ogni 30 secondi, e chiama la funzione solo se c'è un allenamento appena finito
 do $do$

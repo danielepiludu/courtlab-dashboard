@@ -1,3 +1,4 @@
+import { create } from 'zustand';
 import { CLOUD } from './config';
 import { CloudError, accessToken, rest, useCloud } from './client';
 
@@ -78,6 +79,46 @@ async function register(sub: PushSubscription) {
   });
 }
 
+// ── scelta fatta su questo dispositivo: 'on' = notifiche volute, 'off' = disattivate a mano ──
+const PREF_KEY = 'courtlab-push';
+export function pushPref(): 'on' | 'off' | null {
+  try {
+    const v = localStorage.getItem(PREF_KEY);
+    return v === 'on' || v === 'off' ? v : null;
+  } catch {
+    return null;
+  }
+}
+function setPref(v: 'on' | 'off') {
+  try {
+    localStorage.setItem(PREF_KEY, v);
+  } catch {
+    /* ignora */
+  }
+}
+
+/**
+ * Dati per il service worker (Cache Storage): se il telefono cambia l'indirizzo delle notifiche
+ * mentre l'app è chiusa, il service worker si riscrive da solo e avvisa il server.
+ */
+export const SW_CACHE = 'courtlab-push';
+export const SW_CONFIG_URL = 'courtlab-push-config';
+async function saveSwConfig(sub: PushSubscription, vapid: string) {
+  try {
+    const c = await caches.open(SW_CACHE);
+    await c.put(SW_CONFIG_URL, new Response(JSON.stringify({ url: CLOUD.url, key: CLOUD.key, endpoint: sub.endpoint, vapid }), { headers: { 'Content-Type': 'application/json' } }));
+  } catch {
+    /* Cache Storage non disponibile */
+  }
+}
+async function clearSwConfig() {
+  try {
+    await (await caches.open(SW_CACHE)).delete(SW_CONFIG_URL);
+  } catch {
+    /* ignora */
+  }
+}
+
 /** Attiva le notifiche su questo dispositivo (da chiamare dopo un tocco). */
 export async function enablePush(): Promise<void> {
   if (!pushSupported()) throw new CloudError('Questo browser non supporta le notifiche');
@@ -94,14 +135,28 @@ export async function enablePush(): Promise<void> {
   }
   sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
   await register(sub);
+  setPref('on');
+  markRegistered();
+  await saveSwConfig(sub, bytesToB64url(key));
+  usePushHealth.setState({ health: 'ok', checkedAt: Date.now() });
+}
+
+function bytesToB64url(b: Uint8Array) {
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+const REFRESH_KEY = 'courtlab-push-refresh';
+function markRegistered() {
   try {
-    localStorage.setItem('courtlab-push-refresh', String(Date.now()));
+    localStorage.setItem(REFRESH_KEY, String(Date.now()));
   } catch {
     /* ignora */
   }
 }
 
 export async function disablePush(): Promise<void> {
+  setPref('off');
+  await clearSwConfig();
+  usePushHealth.setState({ health: 'off', checkedAt: Date.now() });
   const sub = await currentSubscription();
   if (!sub) return;
   await rest('rpc/push_unsubscribe', { method: 'POST', body: JSON.stringify({ p_endpoint: sub.endpoint }) }).catch(() => undefined);
@@ -117,6 +172,10 @@ export interface PushStatus {
   devices: number;
   /** questo dispositivo è attivato sul server */
   this_device: boolean;
+  /** l'indirizzo di questo dispositivo è stato rifiutato dal servizio di notifiche (va rifatto) */
+  this_device_gone?: boolean;
+  /** versione del database: 2 = ricollegamento automatico disponibile */
+  v?: number;
 }
 
 export async function pushStatus(): Promise<PushStatus> {
@@ -137,19 +196,74 @@ export async function testPush(): Promise<{ devices: number; sent: number }> {
 }
 
 /**
- * All'avvio (una volta al giorno): riconferma l'iscrizione di questo dispositivo, così il server
- * ha sempre il fuso orario giusto e la ritrova se era stata tolta.
+ * Stato delle notifiche su questo dispositivo, controllato all'avvio e quando l'app torna in primo piano:
+ * - ok: attive e registrate sul server
+ * - off: mai attivate qui o disattivate a mano
+ * - permission: il permesso è stato tolto (serve un tocco per richiederlo)
+ * - blocked: notifiche bloccate nelle impostazioni del telefono
+ * - update-db: il database va aggiornato (schema.sql) per il ricollegamento automatico
+ * - unknown: non verificabile adesso (offline, server non raggiungibile, non configurato)
  */
-export async function refreshPushSubscription(): Promise<void> {
-  try {
-    if (!pushSupported() || Notification.permission !== 'granted' || !useCloud.getState().session) return;
-    const last = Number(localStorage.getItem('courtlab-push-refresh') ?? 0);
-    if (Date.now() - last < 86_400_000) return;
-    const sub = await currentSubscription();
-    if (!sub) return;
+export type PushHealth = 'ok' | 'off' | 'permission' | 'blocked' | 'update-db' | 'unknown';
+export const usePushHealth = create<{ health: PushHealth | null; checkedAt: number }>(() => ({ health: null, checkedAt: 0 }));
+
+let running: Promise<PushHealth> | null = null;
+
+/**
+ * Tiene collegato questo dispositivo, senza tocchi: se il telefono ha perso l'iscrizione, se il server
+ * l'ha tolta o se il servizio di notifiche ha rifiutato l'indirizzo, la rifà e la registra di nuovo.
+ */
+export function ensurePush(): Promise<PushHealth> {
+  running ??= check()
+    .catch((): PushHealth => 'unknown')
+    .then((health) => {
+      usePushHealth.setState({ health, checkedAt: Date.now() });
+      return health;
+    })
+    .finally(() => (running = null));
+  return running;
+}
+
+async function check(): Promise<PushHealth> {
+  if (!pushSupported() || needsInstall() || !useCloud.getState().session) return 'unknown';
+  let pref = pushPref();
+  const perm = Notification.permission;
+  let sub = await currentSubscription();
+  // dispositivi attivati con una versione precedente: la scelta non era salvata
+  if (pref == null && sub && perm === 'granted') {
+    pref = 'on';
+    setPref('on');
+  }
+  if (pref !== 'on') return 'off';
+  if (perm === 'denied') return 'blocked';
+  if (perm !== 'granted') return 'permission';
+  if (navigator.onLine === false) return 'unknown';
+
+  const status = await rest<PushStatus>('rpc/push_status', { method: 'POST', body: JSON.stringify({ p_endpoint: sub?.endpoint ?? null }) });
+  if (!status.function) return 'unknown';
+  const vapid = await serverKey();
+  const key = b64urlToBytes(vapid);
+  // indirizzo rifiutato dal servizio di notifiche o creato con chiavi diverse: se ne fa uno nuovo
+  if (sub && (status.this_device_gone || !sameKey(sub.options?.applicationServerKey, key))) {
+    await sub.unsubscribe().catch(() => undefined);
+    sub = null;
+  }
+  const reg = await registration();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  const last = Number(localStorage.getItem(REFRESH_KEY) ?? 0);
+  if (!status.this_device || status.this_device_gone || sub.endpoint !== (await swEndpoint()) || Date.now() - last > 86_400_000) {
     await register(sub);
-    localStorage.setItem('courtlab-push-refresh', String(Date.now()));
+    markRegistered();
+  }
+  await saveSwConfig(sub, vapid);
+  return status.v && status.v >= 2 ? 'ok' : 'update-db';
+}
+
+async function swEndpoint(): Promise<string | null> {
+  try {
+    const r = await (await caches.open(SW_CACHE)).match(SW_CONFIG_URL);
+    return r ? (((await r.json()) as { endpoint?: string }).endpoint ?? null) : null;
   } catch {
-    /* riprova al prossimo avvio */
+    return null;
   }
 }

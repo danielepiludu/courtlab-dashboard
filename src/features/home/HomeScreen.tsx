@@ -17,6 +17,7 @@ import { GameRow } from './GameRow';
 import { MonthCalendar } from './MonthCalendar';
 import { ScheduleImportSheet } from '@/features/schedule/ScheduleImportSheet';
 import { EventRow, RpeReminders } from '@/features/schedule/ScheduleWidgets';
+import { PushHealthBanner } from '@/features/schedule/PushHealthBanner';
 
 const firstOfMonth = (d: Date) => new Date(d.getFullYear(), d.getMonth(), 1);
 
@@ -137,6 +138,7 @@ export function HomeScreen() {
         }
       />
       <div className="mx-auto max-w-2xl px-4 pt-4">
+        {!readOnly && <PushHealthBanner events={events} />}
         <RpeReminders events={events} readOnly={readOnly} />
         {games === undefined ? null : next ? (
           <NextGameCard game={next} readOnly={readOnly} onPrepare={() => prepare(next)} onOpen={() => setEditing(next)} />

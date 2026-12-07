@@ -4,7 +4,7 @@ import { Sheet } from '@/components/ui/Sheet';
 import { Button } from '@/components/ui/Button';
 import { CLOUD } from '@/cloud/config';
 import { useCloud } from '@/cloud/client';
-import { currentSubscription, disablePush, fnUrl, enablePush, needsInstall, pushStatus, pushSupported, serverKey, testPush, PUSH_FUNCTION, type PushStatus } from '@/cloud/push';
+import { currentSubscription, disablePush, ensurePush, fnUrl, enablePush, needsInstall, pushStatus, pushSupported, serverKey, testPush, PUSH_FUNCTION, type PushStatus } from '@/cloud/push';
 import { haptic } from '@/lib/haptics';
 import { cx } from '@/lib/cx';
 import { toast } from '@/store/feedback';
@@ -43,7 +43,7 @@ async function readState(): Promise<State> {
   }
   if (!status.cron) return { k: 'setup', why: 'Controllo automatico non attivo: riesegui schema.sql (passo 1)' };
   const sub = await currentSubscription();
-  return sub && status.this_device && Notification.permission === 'granted' ? { k: 'on', status } : { k: 'off', status };
+  return sub && status.this_device && !status.this_device_gone && Notification.permission === 'granted' ? { k: 'on', status } : { k: 'off', status };
 }
 
 /** Notifica "Manda l'RPE" a fine allenamento tecnico: stato e attivazione su questo dispositivo. */
@@ -55,6 +55,7 @@ export function PushPanel({ compact }: { compact?: boolean }) {
 
   const refresh = useCallback(async () => {
     setState({ k: 'loading' });
+    await ensurePush(); // se le notifiche erano volute ma si erano scollegate, le ricollega prima di mostrare lo stato
     setState(await readState().catch((e) => ({ k: 'error', why: errMsg(e) }) as State));
   }, []);
   useEffect(() => void refresh(), [refresh, session]);
@@ -98,7 +99,7 @@ export function PushPanel({ compact }: { compact?: boolean }) {
           <b className="block text-[15px] leading-tight text-ink">Notifica a fine allenamento</b>
           <span className="mt-0.5 block text-[13px] leading-snug text-ink-muted">
             {state.k === 'loading' && 'Controllo…'}
-            {state.k === 'on' && `Attiva su questo dispositivo. Alla fine di ogni allenamento tecnico con l'RPE arriva "Manda l'RPE", anche ad app chiusa.`}
+            {state.k === 'on' && `Attiva su questo dispositivo. Alla fine di ogni allenamento tecnico con l'RPE arriva "Manda l'RPE", anche ad app chiusa. Resta collegata da sola, anche dopo gli aggiornamenti.`}
             {state.k === 'off' && "Alla fine di ogni allenamento tecnico con l'RPE ti arriva \"Manda l'RPE\", anche ad app chiusa: tocchi e la seduta è pronta da mandare."}
             {state.k === 'login' && 'Serve Courtlab Cloud: accedi dalle Impostazioni.'}
             {state.k === 'unsupported' && state.why}
@@ -113,12 +114,23 @@ export function PushPanel({ compact }: { compact?: boolean }) {
           )}
           {state.k === 'on' && state.status.devices > 1 && <span className="mt-1 block text-[12px] text-ink-faint">Attiva anche su {state.status.devices - 1 === 1 ? 'un altro dispositivo' : `altri ${state.status.devices - 1} dispositivi`}</span>}
           {state.k === 'off' && state.status.devices > 0 && <span className="mt-1 block text-[12px] text-ink-faint">Già attiva su {state.status.devices === 1 ? 'un altro dispositivo' : `altri ${state.status.devices} dispositivi`}</span>}
+          {(state.k === 'on' || state.k === 'off') && !(state.status.v && state.status.v >= 2) && (
+            <span className="mt-1 flex gap-1.5 text-[12px] leading-snug text-warn">
+              <TriangleAlert size={14} className="mt-px shrink-0" />
+              Aggiorna il database (passo 1 della guida): così il telefono si ricollega da solo se perde le notifiche.
+            </span>
+          )}
         </span>
       </div>
 
       {state.k === 'off' && (
         <Button variant="primary" className="mt-3 w-full" disabled={busy} icon={<BellRing size={18} />} onClick={() => void enable()}>
           {busy ? 'Attivazione…' : 'Attiva su questo dispositivo'}
+        </Button>
+      )}
+      {(state.k === 'on' || state.k === 'off') && !(state.status.v && state.status.v >= 2) && (
+        <Button className="mt-2 w-full" size="sm" onClick={() => setGuide(true)}>
+          Come aggiornare il database
         </Button>
       )}
       {state.k === 'on' && (
