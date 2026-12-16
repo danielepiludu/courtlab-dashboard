@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useCloud } from './client';
-import { ensurePush, usePushHealth } from './push';
+import { ensurePush, receiptLogSince, usePushHealth } from './push';
 
 /**
  * Controlla le notifiche "Manda l'RPE" su questo dispositivo e le ricollega da sole:
@@ -11,6 +11,7 @@ export function usePushKeeper() {
   const session = useCloud((s) => !!s.session);
   useEffect(() => {
     if (!session) return;
+    receiptLogSince(); // da adesso il telefono registra le notifiche ricevute
     const run = (force = false) => {
       if (!force && Date.now() - usePushHealth.getState().checkedAt < 120_000) return;
       void ensurePush();
