@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { db } from '@/db/db';
 import { BellOff, BellRing, Check, Copy, ExternalLink, RefreshCw, Send, TriangleAlert } from 'lucide-react';
 import { Sheet } from '@/components/ui/Sheet';
 import { Button } from '@/components/ui/Button';
 import { CLOUD } from '@/cloud/config';
 import { useCloud } from '@/cloud/client';
-import { currentSubscription, disablePush, ensurePush, fnUrl, enablePush, needsInstall, pushStatus, pushSupported, serverKey, testPush, PUSH_FUNCTION, type PushStatus } from '@/cloud/push';
+import { currentSubscription, disablePush, ensurePush, fnUrl, enablePush, needsInstall, pushStatus, pushSupported, serverKey, testPush, receivedPushes, receiptLogSince, PUSH_FUNCTION, type PushStatus } from '@/cloud/push';
+import { parseReceipts, receiptRows, type ReceiptRow } from './pushReceipts';
 import { haptic } from '@/lib/haptics';
 import { cx } from '@/lib/cx';
 import { toast } from '@/store/feedback';
@@ -153,7 +156,51 @@ export function PushPanel({ compact }: { compact?: boolean }) {
           </Button>
         </div>
       )}
+      {state.k === 'on' && <PushReceipts />}
       <PushSetupGuide open={guide} onClose={() => (setGuide(false), void refresh())} />
+    </div>
+  );
+}
+
+const hm = (t: number) => new Date(t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+const dayShort = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'numeric' });
+
+function receiptText(r: ReceiptRow): { text: string; tone: string } {
+  if (r.state === 'ok') return { text: `Arrivata alle ${hm(r.receivedAt!)}`, tone: 'text-ok' };
+  if (r.state === 'late') return { text: `Arrivata in ritardo alle ${hm(r.receivedAt!)} (+${r.delayMin} min)`, tone: 'text-warn' };
+  if (r.state === 'missing') return { text: 'Non arrivata sul telefono', tone: 'text-danger' };
+  return { text: 'Non registrata', tone: 'text-ink-faint' };
+}
+
+/** Ultimi allenamenti con l'RPE: se e quando la notifica è arrivata su questo telefono. */
+function PushReceipts() {
+  const [receipts, setReceipts] = useState<ReturnType<typeof parseReceipts>>([]);
+  const since = useState(() => receiptLogSince())[0];
+  useEffect(() => {
+    void receivedPushes().then((r) => setReceipts(parseReceipts(r)));
+  }, []);
+  const rows = useLiveQuery(async () => receiptRows(await db.events.toArray(), receipts, since), [receipts, since]);
+  if (!rows?.length) return null;
+  return (
+    <div className="mt-3 border-t border-line pt-2.5">
+      <b className="block text-[12px] font-semibold uppercase tracking-wide text-ink-faint">Ultimi allenamenti su questo telefono</b>
+      <ul className="mt-1.5 space-y-1.5">
+        {rows.map((r) => {
+          const t = receiptText(r);
+          return (
+            <li key={r.event.id} className="text-[13px] leading-snug">
+              <span className="text-ink">
+                {dayShort(r.event.date)} · {r.event.group} · fine {r.event.end}
+              </span>
+              <span className={cx('block text-[12px]', t.tone)}>
+                {t.text}
+                {r.error ? ` · errore: ${r.error}` : ''}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {rows.some((r) => r.state === 'unknown') && <span className="mt-1.5 block text-[11px] leading-snug text-ink-faint">«Non registrata»: allenamento finito prima che il telefono iniziasse a tenere il registro.</span>}
     </div>
   );
 }

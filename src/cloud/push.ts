@@ -111,6 +111,30 @@ async function saveSwConfig(sub: PushSubscription, vapid: string) {
     /* Cache Storage non disponibile */
   }
 }
+/** Notifiche ricevute da questo telefono (le registra il service worker), dalla più recente. */
+export const SW_LOG_URL = 'courtlab-push-log';
+export async function receivedPushes(): Promise<unknown> {
+  try {
+    const res = await (await caches.open(SW_CACHE)).match(SW_LOG_URL);
+    return res ? await res.json() : [];
+  } catch {
+    return [];
+  }
+}
+/** Da quando questo telefono tiene il registro delle notifiche ricevute (la prima volta: adesso). */
+const LOG_SINCE_KEY = 'courtlab-push-log-since';
+export function receiptLogSince(): number {
+  try {
+    const v = Number(localStorage.getItem(LOG_SINCE_KEY));
+    if (v > 0) return v;
+    const now = Date.now();
+    localStorage.setItem(LOG_SINCE_KEY, String(now));
+    return now;
+  } catch {
+    return Date.now();
+  }
+}
+
 async function clearSwConfig() {
   try {
     await (await caches.open(SW_CACHE)).delete(SW_CONFIG_URL);

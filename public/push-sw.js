@@ -1,5 +1,6 @@
 /* Courtlab · notifiche "Manda l'RPE" (caricato dal service worker dell'app). */
 self.addEventListener('push', (event) => {
+  const received = Date.now();
   let d = {};
   try {
     d = event.data ? event.data.json() : {};
@@ -7,16 +8,44 @@ self.addEventListener('push', (event) => {
     d = { body: event.data ? event.data.text() : '' };
   }
   const scope = self.registration.scope;
+  const title = d.title || 'Courtlab';
+  const opts = {
+    body: d.body || '',
+    tag: d.tag || 'courtlab',
+    renotify: true,
+    timestamp: received,
+    icon: new URL('icons/icon-192.png', scope).href,
+    data: { url: new URL(d.url || '', scope).href },
+  };
   event.waitUntil(
-    self.registration.showNotification(d.title || 'Courtlab', {
-      body: d.body || '',
-      tag: d.tag || 'courtlab',
-      renotify: true,
-      icon: new URL('icons/icon-192.png', scope).href,
-      data: { url: new URL(d.url || '', scope).href },
-    }),
+    (async () => {
+      let error = '';
+      try {
+        await self.registration.showNotification(title, opts);
+      } catch (e) {
+        // ritenta senza icona (immagine non raggiungibile)
+        error = String((e && e.message) || e);
+        try {
+          await self.registration.showNotification(title, { ...opts, icon: undefined });
+          error += ' (mostrata senza icona)';
+        } catch (e2) {
+          error += ' · ' + String((e2 && e2.message) || e2);
+        }
+      }
+      await logReceived({ at: received, tag: opts.tag, title, error }).catch(() => undefined);
+    })(),
   );
 });
+
+/* Registro sul telefono delle notifiche ricevute (Cache Storage): l'app mostra se e quando sono arrivate. */
+const PUSH_LOG = 'courtlab-push-log';
+async function logReceived(entry) {
+  const cache = await caches.open('courtlab-push');
+  const res = await cache.match(PUSH_LOG);
+  const list = res ? await res.json().catch(() => []) : [];
+  const next = [entry, ...(Array.isArray(list) ? list : [])].slice(0, 30);
+  await cache.put(PUSH_LOG, new Response(JSON.stringify(next), { headers: { 'Content-Type': 'application/json' } }));
+}
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
