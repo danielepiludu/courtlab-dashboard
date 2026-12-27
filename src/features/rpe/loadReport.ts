@@ -2,7 +2,8 @@
  * Report del carico per un periodo (funzioni pure): sedute, RPE, indicatori del foglio sRPE
  * e, quando ci sono, minuti e INT delle partite monitorate con la schermata live.
  */
-import { acwrZone, athleteSeries, entryTL, teamSeries, type AthleteDay, type TeamDay } from '@/engine/load';
+import { acwrZone, athleteSeries, athleteWeeks, entryTL, strainChange, teamSeries, teamWeeks, type AthleteDay, type TeamDay, type WeekLoad } from '@/engine/load';
+import { weekEnd } from './weeksText';
 import { toLoadEntries } from '@/db/rpeRepo';
 import { compareSurname, tlMinutes, type Game, type GameReport, type Player, type RpeEntry, type Team, type TrainingSession } from '@/db/types';
 import { summarize, type PlayerSummary } from '@/features/report/reportModel';
@@ -29,6 +30,14 @@ export const matchLoadOf = (g: Pick<Game, 'date' | 'opponent'>, p: PlayerSummary
   intPeak: p.intPeak,
 });
 
+/** Settimana del report con lo strain rispetto alle 4 settimane precedenti (calcolato su tutto lo storico). */
+export type ReportWeek = WeekLoad & { change: number | null };
+
+/** Settimane con almeno una seduta che toccano il periodo; "oggi" = ultimo giorno del periodo. */
+function weeksInRange(all: WeekLoad[], from: string, to: string): ReportWeek[] {
+  return all.map((w, i) => ({ ...w, change: strainChange(all, i) })).filter((w) => w.sessions > 0 && w.week <= to && weekEnd(w.week) >= from);
+}
+
 export interface AthleteLoad {
   player: Player;
   /** sedute del periodo con un RPE */
@@ -53,6 +62,8 @@ export interface AthleteLoad {
   /** carico medio per partita giocata (0–100) */
   loadAvg: number | null;
   intPeak: number | null;
+  /** settimane del periodo: monotonia e strain */
+  weeks: ReportWeek[];
 }
 
 export interface LoadReport {
@@ -72,6 +83,8 @@ export interface LoadReport {
   athletes: AthleteLoad[];
   /** partite monitorate (schermata live) nel periodo */
   liveGames: number;
+  /** settimane della squadra nel periodo: monotonia e strain */
+  weeks: ReportWeek[];
 }
 
 export interface LoadReportInput {
@@ -142,6 +155,7 @@ export function buildLoadReport(i: LoadReportInput): LoadReport {
       playedMs: matches.reduce((a, m) => a + m.playedMs, 0),
       loadAvg: mean(loads),
       intPeak: matches.length ? Math.max(...matches.map((m) => m.intPeak)) : null,
+      weeks: weeksInRange(athleteWeeks(load, p.id!, i.to), i.from, i.to),
     };
   });
 
@@ -171,6 +185,7 @@ export function buildLoadReport(i: LoadReportInput): LoadReport {
     zones,
     athletes,
     liveGames: liveReports.length,
+    weeks: weeksInRange(teamWeeks(load, i.to), i.from, i.to),
   };
 }
 

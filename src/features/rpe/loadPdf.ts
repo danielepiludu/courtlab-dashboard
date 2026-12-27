@@ -11,7 +11,8 @@ import { fmtInt, fmtLoad } from '@/engine/int';
 import { mmss } from '@/features/live/liveModel';
 import { APP } from '@/config';
 import { SESSION_TYPE_LABEL } from '@/db/types';
-import type { AthleteLoad, LoadReport } from './loadReport';
+import type { AthleteLoad, LoadReport, ReportWeek } from './loadReport';
+import { MONOTONY_LABEL, weekLabel, weekNote, weekZone } from './weeksText';
 
 type RGB = [number, number, number];
 const rgb = (hex: string): RGB => {
@@ -35,6 +36,7 @@ const C = {
 };
 const ZONE_RGB = { high: C.high, ok: C.ok, low: C.low } as const;
 const ZONE_TXT = { high: 'Sopra 1,3', ok: 'In zona', low: 'Sotto 0,8' } as const;
+const MONO_RGB = { ok: C.ok, watch: C.low, high: C.high } as const;
 
 const n0 = (v: number | null | undefined) => (v == null ? '–' : Math.round(v).toLocaleString('it-IT'));
 const n1 = (v: number | null | undefined) => (v == null ? '–' : v.toFixed(1).replace('.', ','));
@@ -202,6 +204,75 @@ export async function buildLoadPdf(input: LoadPdfInput): Promise<JsPDF> {
     doc.circle(x, y, 1.1, 'F');
   };
 
+  /** ultima settimana del periodo con la monotonia (o con i giorni tutti uguali) */
+  const lastWeek = (ws: ReportWeek[]) => [...ws].reverse().find((w) => w.monotony != null || w.flat) ?? null;
+  const monoTxt = (w: ReportWeek | null) => (!w ? '–' : w.flat ? 'max' : n2(w.monotony));
+
+  /** Tabella delle settimane (monotonia e strain). */
+  const weeksTable = (ws: ReportWeek[], title: string, subtitle: string) => {
+    if (!ws.length) return;
+    const rowsH = 7 + ws.length * 5.6 + 14;
+    if (y + rowsH > H - 18) {
+      doc.addPage();
+      y = 16;
+    } else y += 8;
+    text(title, M, y, { size: 10.5, bold: true });
+    text(subtitle, M + doc.getTextWidth(title) + 4, y, { size: 8, color: C.muted });
+    y += 3;
+    const wc: [string, number, 'left' | 'right'][] = [
+      ['Settimana', 34, 'left'],
+      ['Giorni', 14, 'right'],
+      ['TL sett.', 18, 'right'],
+      ['Monotonia', 20, 'right'],
+      ['Stato', 26, 'left'],
+      ['Strain', 18, 'right'],
+      ['Note', 60, 'left'],
+    ];
+    doc.setFillColor(...light);
+    doc.rect(M, y, W - 2 * M, 6, 'F');
+    let x = M;
+    for (const [h, w, al] of wc) {
+      text(h, al === 'left' ? x + 2 : x + w - 2, y + 4.1, { size: 7, bold: true, color: C.muted, align: al });
+      x += w;
+    }
+    y += 6;
+    for (const w of [...ws].reverse()) {
+      if (y > H - 22) {
+        doc.addPage();
+        y = 14;
+      }
+      const z = weekZone(w);
+      const vals = [
+        weekLabel(w.week) + (w.complete ? '' : ' (in corso)'),
+        String(w.sessions),
+        n0(w.total),
+        monoTxt(w),
+        z ? MONOTONY_LABEL[z] : '–',
+        n0(w.strain),
+        weekNote(w, w.change),
+      ];
+      x = M;
+      wc.forEach(([, cw, al], k) => {
+        const v = k === 6 ? (doc.splitTextToSize(vals[k], cw - 2)[0] as string) : vals[k];
+        const tx = k === 4 && z ? x + 5.2 : al === 'left' ? x + 2 : x + cw - 2;
+        const muted = k === 6 || (k === 2 && w.missing > 0);
+        text(v, tx, y + 4, { size: k === 6 ? 6.8 : 7.6, bold: k === 3 || k === 4, color: (k === 3 || k === 4) && z ? MONO_RGB[z] : muted ? C.muted : C.ink, align: al });
+        if (k === 4 && z) {
+          doc.setFillColor(...MONO_RGB[z]);
+          doc.circle(x + 2.9, y + 2.9, 1, 'F');
+        }
+        x += cw;
+      });
+      doc.setDrawColor(...C.grid);
+      doc.setLineWidth(0.1);
+      doc.line(M, y + 5.6, W - M, y + 5.6);
+      y += 5.6;
+    }
+    text('Settimana lun–dom, giorni senza seduta = riposo (TL 0); TL in grigio = parziale (manca qualche RPE). Monotonia = TL medio al giorno ÷ dev. standard:', M, y + 4, { size: 6.8, color: C.muted });
+    text('sotto 1,5 varia bene, 1,5–2 attenzione, sopra 2 troppo uguale (Foster). Strain = TL della settimana × monotonia, confrontato con le 4 settimane prima.', M, y + 7.4, { size: 6.8, color: C.muted });
+    y += 9;
+  };
+
   // ───────────────────────── Pagina squadra ─────────────────────────
   header('REPORT CARICO INTERNO (sRPE)', r.team.name);
   let y = 37;
@@ -270,6 +341,7 @@ export async function buildLoadPdf(input: LoadPdfInput): Promise<JsPDF> {
         return z ? ZONE_TXT[z] : '–';
       } },
     { h: 'Gg >1,3', w: 13, v: (a) => (a.answered ? String(a.daysHigh) : '–') },
+    { h: 'Monot.', w: 14, v: (a) => monoTxt(lastWeek(a.weeks)) },
   ];
   if (withGames)
     cols.push(
@@ -308,8 +380,15 @@ export async function buildLoadPdf(input: LoadPdfInput): Promise<JsPDF> {
       const a2 = c.a ?? 'right';
       const val = c.v(a);
       const zoneColor = c.h === 'Zona' && a.answered ? acwrZone(a.last?.acwr ?? null) : null;
+      const lw = c.h === 'Monot.' ? lastWeek(a.weeks) : null;
+      const monoColor = lw ? weekZone(lw) : null;
       const label = c.h === 'Atleta' ? (doc.splitTextToSize(val, c.w - 3)[0] as string) : val;
-      text(label, a2 === 'left' ? x + 2 : x + c.w - 2, y + 4.4, { size: 7.8, bold: c.h === 'Atleta' || c.h === 'Work Load', color: zoneColor ? ZONE_RGB[zoneColor] : a.answered ? C.ink : C.muted, align: a2 });
+      text(label, a2 === 'left' ? x + 2 : x + c.w - 2, y + 4.4, {
+        size: 7.8,
+        bold: c.h === 'Atleta' || c.h === 'Work Load' || !!monoColor,
+        color: zoneColor ? ZONE_RGB[zoneColor] : monoColor ? MONO_RGB[monoColor] : a.answered ? C.ink : C.muted,
+        align: a2,
+      });
       if (c.dot) {
         const v = c.dot(a);
         if (v != null) zoneDot(x + c.w - 2 - doc.getTextWidth(val) - 2.2, y + 3.3, v);
@@ -331,6 +410,8 @@ export async function buildLoadPdf(input: LoadPdfInput): Promise<JsPDF> {
     'Risposte = sedute del periodo con RPE. Gg >1,3 = giorni con RPE e Work Load sopra 1,3.' + (withGames ? ' Partite, minuti e carico medio per partita (0–100, 100 = tutti i 40 minuti senza uscire) dalle partite monitorate con Courtlab.' : ''),
   ];
   notes.forEach((l, i) => text(l, M, y + i * 3.8, { size: 7, color: C.muted }));
+  y += notes.length * 3.8;
+  weeksTable(r.weeks, 'Settimane della squadra', 'TL del giorno = media di chi ha risposto');
 
   // ───────────────────────── Pagine atleta ─────────────────────────
   if (input.athletePages) {
@@ -455,6 +536,8 @@ export async function buildLoadPdf(input: LoadPdfInput): Promise<JsPDF> {
         doc.line(M, y + 5.6, W - M, y + 5.6);
         y += 5.6;
       }
+
+      weeksTable(a.weeks, 'Settimane', 'monotonia e strain');
 
       // partite monitorate
       if (a.matches.length) {

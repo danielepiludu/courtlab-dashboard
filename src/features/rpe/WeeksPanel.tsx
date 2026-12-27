@@ -5,23 +5,18 @@ import { SectionTitle } from '@/components/ui/misc';
 import { MONOTONY_LIMITS, monotonyZone, strainChange, type MonotonyZone, type WeekLoad } from '@/engine/load';
 import { cx } from '@/lib/cx';
 import { ZONE_COLOR } from './LoadChart';
+import { MONOTONY_LABEL, weekLabel, weekNote as note } from './weeksText';
+
+export { weekLabel };
 
 const fmt = (v: number | null | undefined, d = 0) => (v == null ? '–' : v.toLocaleString('it-IT', { minimumFractionDigits: d, maximumFractionDigits: d }));
 const lim = (v: number) => String(v).replace('.', ',');
 
 export const MONOTONY_INFO: Record<MonotonyZone, { label: string; color: string; Icon: typeof Check }> = {
-  ok: { label: 'Varia bene', color: ZONE_COLOR.ok, Icon: Check },
-  watch: { label: 'Attenzione', color: ZONE_COLOR.low, Icon: TriangleAlert },
-  high: { label: 'Troppo uguale', color: ZONE_COLOR.high, Icon: ArrowUp },
+  ok: { label: MONOTONY_LABEL.ok, color: ZONE_COLOR.ok, Icon: Check },
+  watch: { label: MONOTONY_LABEL.watch, color: ZONE_COLOR.low, Icon: TriangleAlert },
+  high: { label: MONOTONY_LABEL.high, color: ZONE_COLOR.high, Icon: ArrowUp },
 };
-
-/** "7–13 dic" */
-export function weekLabel(monday: string) {
-  const a = new Date(`${monday}T12:00:00Z`);
-  const b = new Date(a.getTime() + 6 * 86_400_000);
-  const m = (d: Date) => d.toLocaleDateString('it-IT', { month: 'short', timeZone: 'UTC' }).replace('.', '');
-  return a.getUTCMonth() === b.getUTCMonth() ? `${a.getUTCDate()}–${b.getUTCDate()} ${m(b)}` : `${a.getUTCDate()} ${m(a)} – ${b.getUTCDate()} ${m(b)}`;
-}
 
 const DAYS = ['L', 'M', 'M', 'G', 'V', 'S', 'D'];
 
@@ -56,16 +51,6 @@ export function MonotonyChip({ value, flat }: { value: number | null; flat?: boo
   );
 }
 
-/** Nota sotto la settimana: perché manca la monotonia, o lo strain rispetto alle settimane precedenti. */
-export function note(w: WeekLoad, ch: number | null): string {
-  if (w.missing > 0) return `${w.missing} ${w.missing === 1 ? 'giorno' : 'giorni'} con RPE mancante: monotonia non calcolabile`;
-  if (w.flat) return 'Tutti i giorni uguali, senza riposo né scarico: monotonia al massimo';
-  if (w.monotony == null) return w.complete ? '' : 'Pochi giorni per calcolare la monotonia';
-  if (ch == null) return '';
-  const pct = Math.round(ch * 100);
-  return pct === 0 ? 'Strain uguale alle settimane precedenti' : `Strain ${pct > 0 ? '+' : '−'}${Math.abs(pct)}% rispetto alle settimane precedenti`;
-}
-
 /** Settimane (lun–dom): TL, monotonia e strain, dalla più recente. */
 export function WeeksPanel({ weeks, team }: { weeks: WeekLoad[]; team?: boolean }) {
   const [all, setAll] = useState(false);
@@ -92,7 +77,7 @@ export function WeeksPanel({ weeks, team }: { weeks: WeekLoad[]; team?: boolean 
                 <DayBars days={w.days} max={max} />
                 <div className="grid flex-1 grid-cols-3 gap-1 text-right">
                   <div>
-                    <Num value={fmt(w.total)} className="text-[17px] leading-none" />
+                    <Num value={fmt(w.total)} className={cx('text-[17px] leading-none', w.missing > 0 && 'text-ink-faint')} />
                     <div className="mt-0.5 text-[10px] font-bold uppercase tracking-wider text-ink-muted">TL sett.</div>
                   </div>
                   <div>
@@ -123,7 +108,7 @@ export function WeeksPanel({ weeks, team }: { weeks: WeekLoad[]; team?: boolean 
         <summary className="mx-auto flex h-9 w-fit cursor-pointer list-none items-center gap-1 rounded-full px-3 text-[13px] font-semibold [&::-webkit-details-marker]:hidden">
           Come si leggono? <ChevronDown size={14} className="transition group-open:rotate-180" />
         </summary>
-        Settimana da lunedì a domenica; i giorni senza seduta sono riposo (TL 0).{team ? ' Per la squadra il TL del giorno è la media di chi ha risposto.' : ''} Monotonia = media del TL giornaliero ÷ deviazione
+        Settimana da lunedì a domenica; i giorni senza seduta sono riposo (TL 0). TL in grigio = parziale, manca qualche RPE.{team ? ' Per la squadra il TL del giorno è la media di chi ha risposto.' : ''} Monotonia = media del TL giornaliero ÷ deviazione
         standard: dice quanto i giorni si somigliano. Sotto {lim(MONOTONY_LIMITS.watch)} la settimana varia bene, da {lim(MONOTONY_LIMITS.watch)} a {lim(MONOTONY_LIMITS.high)} attenzione, sopra{' '}
         {lim(MONOTONY_LIMITS.high)} è troppo uguale (Foster). Strain = TL della settimana × monotonia: sale con settimane pesanti e uguali; il confronto è con la media delle 4 settimane
         finite precedenti. Il Work Load guarda il picco della singola seduta, la monotonia la settimana intera: si completano.
