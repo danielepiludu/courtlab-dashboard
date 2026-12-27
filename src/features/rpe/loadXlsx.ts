@@ -1,12 +1,15 @@
 /**
- * Export Excel del carico (.xlsx), cinque fogli:
- *  Riepilogo · Giorno per giorno · Squadra · DB (stesso formato del foglio sRPE, reimportabile) · Partite
+ * Export Excel del carico (.xlsx), sei fogli:
+ *  Riepilogo · Giorno per giorno · Squadra · Settimane (monotonia e strain) · DB (stesso formato del foglio sRPE, reimportabile) · Partite
  */
 import { surnameFirst } from '@/db/types';
 import type { Sheet, SheetData, Cell } from 'write-excel-file/browser';
 import { acwrZone } from '@/engine/load';
 import { SESSION_TYPE_LABEL } from '@/db/types';
-import type { LoadReport } from './loadReport';
+import type { LoadReport, ReportWeek } from './loadReport';
+import { MONOTONY_LABEL, weekEnd, weekNote, weekZone } from './weeksText';
+
+const MONO_BG = { ok: '#D5F0E1', watch: '#FDEBD0', high: '#FADBD8' } as const;
 
 const ZONE_TXT = { high: 'Sopra 1,3', ok: 'In zona', low: 'Sotto 0,8' } as const;
 const ZONE_BG = { high: '#FADBD8', ok: '#D5F0E1', low: '#FDEBD0' } as const;
@@ -116,7 +119,34 @@ export function buildLoadSheets(r: LoadReport, colors: { bg: string; fg: string 
     ...r.teamDays.map((d): Cell[] => [date(d.date), d.type === 'misto' ? 'Misto' : SESSION_TYPE_LABEL[d.type], num(d.count), num(d.avg, '0.0'), num(d.total), num(d.teamRol, '0.0')]),
   ];
 
-  // 4. DB: stesse colonne del foglio sRPE (NOME ATLETA, DATA, RPE, TEMPO, TL) + TIPO
+  // 4. Settimane: monotonia e strain (squadra, poi ogni atleta)
+  const weekRow = (who: string, w: ReportWeek, bold = false): Cell[] => {
+    const z = weekZone(w);
+    return [
+      { value: who, fontWeight: bold ? 'bold' : undefined },
+      date(w.week),
+      date(weekEnd(w.week)),
+      w.complete ? 'sì' : 'in corso',
+      num(w.sessions),
+      num(w.total),
+      num(w.mean, '0.0'),
+      num(w.sd, '0.0'),
+      w.flat ? 'max' : num(w.monotony, '0.00'),
+      z ? { value: MONOTONY_LABEL[z], backgroundColor: MONO_BG[z] } : null,
+      num(w.strain),
+      num(w.change, '+0%;-0%;0%'),
+      weekNote(w, w.change) || null,
+    ];
+  };
+  const settimane: SheetData = [
+    H(['Atleta', 'Settimana dal', 'al', 'Completa', 'Giorni con seduta', 'TL settimana', 'TL medio al giorno', 'Deviazione standard', 'Monotonia', 'Monotonia: stato', 'Strain', 'Strain vs 4 sett. prec.', 'Note']),
+    ...[...r.weeks].reverse().map((w) => weekRow('Squadra (media di chi ha risposto)', w, true)),
+    ...r.athletes.flatMap((a) => [...a.weeks].reverse().map((w) => weekRow(surnameFirst(a.player.name), w))),
+    [],
+    [{ value: 'Settimana da lunedì a domenica; i giorni senza seduta sono riposo (TL 0). Monotonia = TL medio al giorno ÷ deviazione standard (DEV.ST); sotto 1,5 varia bene, 1,5–2 attenzione, sopra 2 troppo uguale (Foster). Strain = TL settimana × monotonia.', textColor: '#6E7684' }],
+  ];
+
+  // 5. DB: stesse colonne del foglio sRPE (NOME ATLETA, DATA, RPE, TEMPO, TL) + TIPO
   const db: SheetData = [
     H(['NOME ATLETA', 'DATA', 'RPE', 'TEMPO', 'TL', 'TIPO']),
     ...[...r.sessions]
@@ -133,10 +163,11 @@ export function buildLoadSheets(r: LoadReport, colors: { bg: string; fg: string 
     { sheet: 'Riepilogo', data: riepilogo, columns: [{ width: 26 }, { width: 6 }, ...Array(15).fill({ width: 13 })], stickyRowsCount: 0 },
     { sheet: 'Giorno per giorno', data: giorni, columns: [{ width: 26 }, { width: 12 }, { width: 18 }, ...Array(5).fill({ width: 14 })], stickyRowsCount: 1 },
     { sheet: 'Squadra', data: squadra, columns: [{ width: 12 }, { width: 18 }, ...Array(4).fill({ width: 13 })], stickyRowsCount: 1 },
+    { sheet: 'Settimane', data: settimane, columns: [{ width: 30 }, { width: 13 }, { width: 12 }, { width: 11 }, ...Array(8).fill({ width: 13 }), { width: 52 }], stickyRowsCount: 1 },
     { sheet: 'DB', data: db, columns: [{ width: 24 }, { width: 12 }, { width: 8 }, { width: 8 }, { width: 8 }, { width: 18 }], stickyRowsCount: 1 },
   ];
 
-  // 5. Partite monitorate
+  // 6. Partite monitorate
   if (withGames) {
     const partite: SheetData = [
       H(['Data', 'Avversario', 'Atleta', 'Minuti giocati', 'Carico (0-100)', 'INT in campo', 'INT picco']),
