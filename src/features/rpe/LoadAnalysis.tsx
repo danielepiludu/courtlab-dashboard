@@ -4,12 +4,13 @@ import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronDown, FileDown, Minus, P
 import { Num } from '@/components/ui/Num';
 import { SectionTitle } from '@/components/ui/misc';
 import type { Player } from '@/db/types';
-import { LOAD_CONFIG, acwrZone, athleteSeries, teamSeries, type AthleteDay, type LoadEntry } from '@/engine/load';
-import { fmtLong, fmtMedium } from '@/lib/dates';
+import { LOAD_CONFIG, acwrZone, athleteSeries, athleteWeeks, teamSeries, teamWeeks, type AthleteDay, type LoadEntry } from '@/engine/load';
+import { fmtLong, fmtMedium, todayISO } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { cx } from '@/lib/cx';
 import { Legend, LoadPanels, SERIES, WlGauge, ZONE_COLOR } from './LoadChart';
 import { matchLoadOf, type MatchLoad } from './loadReport';
+import { WeeksPanel } from './WeeksPanel';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '@/db/db';
 import { useGames } from '@/db/hooks';
@@ -157,6 +158,8 @@ export function LoadAnalysis({
     return m;
   }, [entries, players, windowDays]);
   const team = useMemo(() => teamSeries(entries, windowDays).filter((d) => d.count > 0), [entries, windowDays]);
+  const today = todayISO();
+  const tWeeks = useMemo(() => teamWeeks(entries, today), [entries, today]);
 
   const rows = useMemo(
     () =>
@@ -232,6 +235,7 @@ export function LoadAnalysis({
             { color: SERIES.team, label: `Media squadra ${windowDays} gg`, kind: 'dash' as const },
           ]}
         />
+        <WeeksPanel weeks={tWeeks} team />
 
         <SectionTitle right={filter && <button onClick={() => setFilter(null)} className="h-8 rounded-full px-3 text-sm font-bold text-accent-light">Mostra tutti</button>}>
           Work Load per atleta
@@ -306,6 +310,7 @@ export function LoadAnalysis({
           { color: ZONE_COLOR.ok, label: `Zona ${lim(LOAD_CONFIG.lowerLimit)}–${lim(LOAD_CONFIG.upperLimit)}`, kind: 'band' as const },
         ]}
       />
+      <WeeksPanel weeks={athleteWeeks(entries, selected.id!, today)} />
       <AthleteGames games={games.get(selected.id!) ?? []} />
 
       <button onClick={() => setShowTable((v) => !v)} className="mx-auto mt-5 flex h-10 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold text-ink-muted active:scale-95">

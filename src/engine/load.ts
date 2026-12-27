@@ -119,3 +119,127 @@ export const RPE_SCALE: { value: number; label: string; note?: string }[] = [
   { value: 9, label: 'Molto, molto forte' },
   { value: 10, label: 'Massimale', note: 'sforzo quasi massimale' },
 ];
+
+// ── settimane: monotonia e strain (Foster) ──────────────────────────────────
+
+/** Soglie della monotonia (Foster): sopra 2 la settimana è troppo uguale. */
+export const MONOTONY_LIMITS = { watch: 1.5, high: 2 };
+export type MonotonyZone = 'ok' | 'watch' | 'high';
+export const monotonyZone = (v: number | null): MonotonyZone | null => (v == null ? null : v > MONOTONY_LIMITS.high ? 'high' : v >= MONOTONY_LIMITS.watch ? 'watch' : 'ok');
+
+export interface WeekLoad {
+  /** lunedì della settimana (YYYY-MM-DD) */
+  week: string;
+  /** TL di ogni giorno da lunedì a domenica: 0 = nessuna seduta (riposo), null = RPE mancante o giorno non ancora arrivato */
+  days: (number | null)[];
+  /** giorni considerati (la settimana in corso arriva fino a oggi) */
+  counted: number;
+  /** giorni con almeno una seduta */
+  sessions: number;
+  /** giorni con seduta ma senza RPE */
+  missing: number;
+  /** TL della settimana (somma dei giorni) */
+  total: number;
+  /** media del TL giornaliero */
+  mean: number | null;
+  /** deviazione standard del TL giornaliero (campionaria, come DEV.ST di Excel) */
+  sd: number | null;
+  /** media ÷ deviazione standard; null se non calcolabile (RPE mancanti, meno di 2 giorni, giorni tutti uguali) */
+  monotony: number | null;
+  /** TL della settimana × monotonia */
+  strain: number | null;
+  /** settimana finita (fino a domenica) */
+  complete: boolean;
+  /** tutti i giorni con lo stesso TL (deviazione standard 0): monotonia al massimo, non esprimibile come numero */
+  flat: boolean;
+}
+
+const isoOf = (day: number) => new Date(day * DAY).toISOString().slice(0, 10);
+/** lunedì della settimana di un giorno (numero di giorni dal 1970) */
+const mondayOf = (day: number) => day - ((new Date(day * DAY).getUTCDay() + 6) % 7);
+
+/** Settimana (lun–dom) da TL giornalieri: i giorni senza seduta valgono 0. */
+export function weekFromDays(week: string, daily: Map<number, number | null>, today: string): WeekLoad {
+  const start = toDay(week);
+  const last = Math.min(start + 6, toDay(today));
+  const days: (number | null)[] = [];
+  for (let d = start; d <= start + 6; d++) days.push(d > last ? null : daily.has(d) ? (daily.get(d) ?? null) : 0);
+  const counted = Math.max(0, last - start + 1);
+  const span = days.slice(0, counted);
+  const missing = span.filter((x) => x == null).length;
+  const known = span.filter((x): x is number => x != null);
+  const total = known.reduce((a, b) => a + b, 0);
+  const sessions = [...daily.keys()].filter((d) => d >= start && d <= last).length;
+  let mean: number | null = null;
+  let sd: number | null = null;
+  let monotony: number | null = null;
+  let flat = false;
+  if (!missing && counted >= 2) {
+    const m = total / counted;
+    const s = Math.sqrt(known.reduce((a, x) => a + (x - m) ** 2, 0) / (counted - 1));
+    mean = m;
+    sd = s;
+    monotony = s > 0 && m > 0 ? m / s : null;
+    flat = s === 0 && m > 0;
+  }
+  return { week, days, counted, sessions, missing, total, mean, sd, monotony, strain: monotony == null ? null : total * monotony, complete: toDay(today) >= start + 6, flat };
+}
+
+/** TL giornaliero per atleta: somma delle sedute; null se in quel giorno manca un RPE. */
+function dailyByAthlete<A>(entries: LoadEntry<A>[]): Map<A, Map<number, number | null>> {
+  const out = new Map<A, Map<number, number | null>>();
+  for (const e of entries) {
+    const m = out.get(e.athlete) ?? new Map<number, number | null>();
+    const day = toDay(e.date);
+    const t = entryTL(e);
+    const prev = m.has(day) ? m.get(day)! : 0;
+    m.set(day, prev == null || t == null ? null : prev + t);
+    out.set(e.athlete, m);
+  }
+  return out;
+}
+
+const weeksBetween = (first: number, today: string) => {
+  const out: string[] = [];
+  for (let w = mondayOf(first); w <= toDay(today); w += 7) out.push(isoOf(w));
+  return out;
+};
+
+/** Settimane di un atleta, dalla prima con una seduta fino a quella di oggi. */
+export function athleteWeeks<A>(entries: LoadEntry<A>[], athlete: A, today: string): WeekLoad[] {
+  const daily = dailyByAthlete(entries.filter((e) => e.athlete === athlete)).get(athlete);
+  if (!daily?.size) return [];
+  return weeksBetween(Math.min(...daily.keys()), today).map((w) => weekFromDays(w, daily, today));
+}
+
+/**
+ * Settimane della squadra: TL del giorno = media dei TL giornalieri degli atleti che hanno risposto
+ * (null se nessuno ha risposto), così un RPE dimenticato non falsa la settimana.
+ */
+export function teamWeeks<A>(entries: LoadEntry<A>[], today: string): WeekLoad[] {
+  const per = dailyByAthlete(entries);
+  const sums = new Map<number, number[]>();
+  for (const m of per.values())
+    for (const [d, v] of m) {
+      const xs = sums.get(d) ?? [];
+      if (v != null) xs.push(v);
+      sums.set(d, xs);
+    }
+  if (!sums.size) return [];
+  const daily = new Map([...sums].map(([d, xs]) => [d, xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null] as const));
+  return weeksBetween(Math.min(...daily.keys()), today).map((w) => weekFromDays(w, daily, today));
+}
+
+/** Strain rispetto alla media delle 4 settimane finite precedenti (es. 0,25 = +25%); null se non confrontabile. */
+export function strainChange(weeks: WeekLoad[], index: number): number | null {
+  const cur = weeks[index]?.strain;
+  if (cur == null) return null;
+  const prev = weeks
+    .slice(0, index)
+    .filter((w) => w.complete && w.strain != null)
+    .slice(-4)
+    .map((w) => w.strain as number);
+  if (prev.length < 2) return null;
+  const avg = prev.reduce((a, b) => a + b, 0) / prev.length;
+  return avg > 0 ? cur / avg - 1 : null;
+}
