@@ -1,6 +1,11 @@
 import { create } from 'zustand';
 import { CLOUD } from './config';
 import { CloudError, accessToken, rest, useCloud } from './client';
+import { db } from '@/db/db';
+import { PUSH_DB_VERSION, missingOnServer } from './pushCheck';
+import { resendRecords, syncNow } from './sync';
+
+export { PUSH_DB_VERSION };
 
 /**
  * Notifiche "Manda l'RPE" a fine allenamento, anche ad app chiusa (Web Push).
@@ -198,8 +203,21 @@ export interface PushStatus {
   this_device: boolean;
   /** l'indirizzo di questo dispositivo è stato rifiutato dal servizio di notifiche (va rifatto) */
   this_device_gone?: boolean;
-  /** versione del database: 2 = ricollegamento automatico disponibile */
+  /** versione del database: 2 = ricollegamento automatico, 3 = conferma del telefono e invii ripetuti */
   v?: number;
+  /** ultime notifiche mandate dal server (v3) */
+  sent?: ServerSend[];
+  /** allenamenti con RPE presenti sul server, da ieri ai prossimi 14 giorni (v3) */
+  events?: string[];
+}
+
+/** Notifica mandata dal server: primo e ultimo invio, numero di invii, conferma del telefono (ms). */
+export interface ServerSend {
+  event: string;
+  first: number;
+  last: number;
+  attempts: number;
+  acked: number | null;
 }
 
 export async function pushStatus(): Promise<PushStatus> {
@@ -225,11 +243,12 @@ export async function testPush(): Promise<{ devices: number; sent: number }> {
  * - off: mai attivate qui o disattivate a mano
  * - permission: il permesso è stato tolto (serve un tocco per richiederlo)
  * - blocked: notifiche bloccate nelle impostazioni del telefono
- * - update-db: il database va aggiornato (schema.sql) per il ricollegamento automatico
+ * - update-db: il database va aggiornato (schema.sql) per il ricollegamento automatico e la conferma
+ * - not-synced: allenamenti con RPE che non sono arrivati sul server (la notifica non partirebbe)
  * - unknown: non verificabile adesso (offline, server non raggiungibile, non configurato)
  */
-export type PushHealth = 'ok' | 'off' | 'permission' | 'blocked' | 'update-db' | 'unknown';
-export const usePushHealth = create<{ health: PushHealth | null; checkedAt: number }>(() => ({ health: null, checkedAt: 0 }));
+export type PushHealth = 'ok' | 'off' | 'permission' | 'blocked' | 'update-db' | 'not-synced' | 'unknown';
+export const usePushHealth = create<{ health: PushHealth | null; checkedAt: number; missing: number }>(() => ({ health: null, checkedAt: 0, missing: 0 }));
 
 let running: Promise<PushHealth> | null = null;
 
@@ -239,17 +258,37 @@ let running: Promise<PushHealth> | null = null;
  */
 export function ensurePush(): Promise<PushHealth> {
   running ??= check()
-    .catch((): PushHealth => 'unknown')
-    .then((health) => {
-      usePushHealth.setState({ health, checkedAt: Date.now() });
+    .catch((): { health: PushHealth; missing: number } => ({ health: 'unknown', missing: 0 }))
+    .then(({ health, missing }) => {
+      usePushHealth.setState({ health, checkedAt: Date.now(), missing });
       return health;
     })
     .finally(() => (running = null));
   return running;
 }
 
-async function check(): Promise<PushHealth> {
-  if (!pushSupported() || needsInstall() || !useCloud.getState().session) return 'unknown';
+async function check(): Promise<{ health: PushHealth; missing: number }> {
+  const health = await checkDevice();
+  if (health.h !== 'ok') return { health: health.h, missing: 0 };
+  // gli allenamenti con RPE devono essere sul server, altrimenti la notifica non parte
+  const pending = async (st: PushStatus) => missingOnServer(await db.events.toArray(), st.events ?? []);
+  let missing = await pending(health.status!);
+  if (missing.length) {
+    // prima una sincronizzazione normale (es. orario appena caricato), poi si rimandano apposta quelli che mancano ancora
+    await syncNow().catch(() => undefined);
+    const again = async () => pending(await rest<PushStatus>('rpc/push_status', { method: 'POST', body: JSON.stringify({ p_endpoint: health.endpoint }) }));
+    missing = await again();
+    if (missing.length) {
+      await resendRecords('events', missing.map((e) => String(e.id))).catch(() => undefined);
+      missing = await again();
+    }
+  }
+  return { health: missing.length ? 'not-synced' : 'ok', missing: missing.length };
+}
+
+async function checkDevice(): Promise<{ h: PushHealth; status?: PushStatus; endpoint?: string }> {
+  const out = (h: PushHealth) => ({ h });
+  if (!pushSupported() || needsInstall() || !useCloud.getState().session) return out('unknown');
   let pref = pushPref();
   const perm = Notification.permission;
   let sub = await currentSubscription();
@@ -258,13 +297,13 @@ async function check(): Promise<PushHealth> {
     pref = 'on';
     setPref('on');
   }
-  if (pref !== 'on') return 'off';
-  if (perm === 'denied') return 'blocked';
-  if (perm !== 'granted') return 'permission';
-  if (navigator.onLine === false) return 'unknown';
+  if (pref !== 'on') return out('off');
+  if (perm === 'denied') return out('blocked');
+  if (perm !== 'granted') return out('permission');
+  if (navigator.onLine === false) return out('unknown');
 
   const status = await rest<PushStatus>('rpc/push_status', { method: 'POST', body: JSON.stringify({ p_endpoint: sub?.endpoint ?? null }) });
-  if (!status.function) return 'unknown';
+  if (!status.function) return out('unknown');
   const vapid = await serverKey();
   const key = b64urlToBytes(vapid);
   // indirizzo rifiutato dal servizio di notifiche o creato con chiavi diverse: se ne fa uno nuovo
@@ -274,20 +313,11 @@ async function check(): Promise<PushHealth> {
   }
   const reg = await registration();
   if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-  const last = Number(localStorage.getItem(REFRESH_KEY) ?? 0);
-  if (!status.this_device || status.this_device_gone || sub.endpoint !== (await swEndpoint()) || Date.now() - last > 86_400_000) {
-    await register(sub);
-    markRegistered();
-  }
+  // registrazione a ogni controllo (all'apertura e quando l'app torna in primo piano, al massimo ogni 2 minuti):
+  // se il telefono ha cambiato indirizzo per le notifiche senza avvisare, il server ha subito quello giusto
+  await register(sub);
+  markRegistered();
   await saveSwConfig(sub, vapid);
-  return status.v && status.v >= 2 ? 'ok' : 'update-db';
+  return { h: status.v && status.v >= PUSH_DB_VERSION ? 'ok' : 'update-db', status, endpoint: sub.endpoint };
 }
 
-async function swEndpoint(): Promise<string | null> {
-  try {
-    const r = await (await caches.open(SW_CACHE)).match(SW_CONFIG_URL);
-    return r ? (((await r.json()) as { endpoint?: string }).endpoint ?? null) : null;
-  } catch {
-    return null;
-  }
-}

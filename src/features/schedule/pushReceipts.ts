@@ -1,4 +1,5 @@
 import type { ScheduleEvent } from '@/db/types';
+import type { ServerSend } from '@/cloud/push';
 
 /** Notifica ricevuta dal telefono (registrata dal service worker). */
 export interface PushReceipt {
@@ -18,6 +19,8 @@ export interface ReceiptRow {
   delayMin: number | null;
   state: ReceiptState;
   error: string;
+  /** invii del server per questo allenamento (null = nessun invio; undefined = database non aggiornato) */
+  server?: ServerSend | null;
 }
 
 /** oltre questo ritardo la notifica è "in ritardo" */
@@ -38,7 +41,7 @@ export function parseReceipts(raw: unknown): PushReceipt[] {
  * Ultimi allenamenti con l'RPE finiti e, per ciascuno, se e quando la notifica è arrivata sul telefono.
  * `since`: da quando il telefono tiene il registro (prima non si sa).
  */
-export function receiptRows(events: ScheduleEvent[], receipts: PushReceipt[], since: number, at = Date.now(), max = 5): ReceiptRow[] {
+export function receiptRows(events: ScheduleEvent[], receipts: PushReceipt[], since: number, at = Date.now(), max = 5, sent?: ServerSend[]): ReceiptRow[] {
   return events
     .filter((e) => e.rpe && e.id != null && endTime(e) <= at && at - endTime(e) < 7 * 86_400_000)
     .sort((a, b) => endTime(b) - endTime(a))
@@ -52,6 +55,7 @@ export function receiptRows(events: ScheduleEvent[], receipts: PushReceipt[], si
       if (receivedAt != null) state = delayMin! > LATE_MIN ? 'late' : 'ok';
       else if (endsAt < since || at - endsAt < GRACE_MS) state = 'unknown';
       else state = 'missing';
-      return { event, endsAt, receivedAt, delayMin, state, error: mine?.error ?? '' };
+      const server = sent ? (sent.find((x) => x.event === String(event.id)) ?? null) : undefined;
+      return { event, endsAt, receivedAt, delayMin, state, error: mine?.error ?? '', ...(server !== undefined && { server }) };
     });
 }

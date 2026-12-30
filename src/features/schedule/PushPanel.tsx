@@ -6,7 +6,7 @@ import { Sheet } from '@/components/ui/Sheet';
 import { Button } from '@/components/ui/Button';
 import { CLOUD } from '@/cloud/config';
 import { useCloud } from '@/cloud/client';
-import { currentSubscription, disablePush, ensurePush, fnUrl, enablePush, needsInstall, pushStatus, pushSupported, serverKey, testPush, receivedPushes, receiptLogSince, PUSH_FUNCTION, type PushStatus } from '@/cloud/push';
+import { currentSubscription, disablePush, ensurePush, fnUrl, enablePush, needsInstall, pushStatus, pushSupported, serverKey, testPush, receivedPushes, receiptLogSince, PUSH_DB_VERSION, PUSH_FUNCTION, type PushStatus, type ServerSend } from '@/cloud/push';
 import { parseReceipts, receiptRows, type ReceiptRow } from './pushReceipts';
 import { haptic } from '@/lib/haptics';
 import { cx } from '@/lib/cx';
@@ -117,10 +117,10 @@ export function PushPanel({ compact }: { compact?: boolean }) {
           )}
           {state.k === 'on' && state.status.devices > 1 && <span className="mt-1 block text-[12px] text-ink-faint">Attiva anche su {state.status.devices - 1 === 1 ? 'un altro dispositivo' : `altri ${state.status.devices - 1} dispositivi`}</span>}
           {state.k === 'off' && state.status.devices > 0 && <span className="mt-1 block text-[12px] text-ink-faint">Già attiva su {state.status.devices === 1 ? 'un altro dispositivo' : `altri ${state.status.devices} dispositivi`}</span>}
-          {(state.k === 'on' || state.k === 'off') && !(state.status.v && state.status.v >= 2) && (
+          {(state.k === 'on' || state.k === 'off') && !(state.status.v && state.status.v >= PUSH_DB_VERSION) && (
             <span className="mt-1 flex gap-1.5 text-[12px] leading-snug text-warn">
               <TriangleAlert size={14} className="mt-px shrink-0" />
-              Aggiorna il database (passo 1 della guida): così il telefono si ricollega da solo se perde le notifiche.
+              Aggiorna il database (passo 1 della guida): il telefono conferma ogni notifica e, se la conferma non arriva, il server la rimanda.
             </span>
           )}
         </span>
@@ -131,7 +131,7 @@ export function PushPanel({ compact }: { compact?: boolean }) {
           {busy ? 'Attivazione…' : 'Attiva su questo dispositivo'}
         </Button>
       )}
-      {(state.k === 'on' || state.k === 'off') && !(state.status.v && state.status.v >= 2) && (
+      {(state.k === 'on' || state.k === 'off') && !(state.status.v && state.status.v >= PUSH_DB_VERSION) && (
         <Button className="mt-2 w-full" size="sm" onClick={() => setGuide(true)}>
           Come aggiornare il database
         </Button>
@@ -156,7 +156,7 @@ export function PushPanel({ compact }: { compact?: boolean }) {
           </Button>
         </div>
       )}
-      {state.k === 'on' && <PushReceipts />}
+      {state.k === 'on' && <PushReceipts sent={state.status.sent} />}
       <PushSetupGuide open={guide} onClose={() => (setGuide(false), void refresh())} />
     </div>
   );
@@ -173,13 +173,22 @@ function receiptText(r: ReceiptRow): { text: string; tone: string } {
 }
 
 /** Ultimi allenamenti con l'RPE: se e quando la notifica è arrivata su questo telefono. */
-function PushReceipts() {
+function serverText(s: ServerSend | null | undefined): string {
+  if (s === undefined) return '';
+  if (s === null) return 'Server: nessun invio';
+  let t = `Server: mandata alle ${hm(s.first)}`;
+  if (s.attempts > 1) t += ` · ${s.attempts} invii (ultimo ${hm(s.last)})`;
+  t += s.acked ? ` · confermata dal telefono alle ${hm(s.acked)}` : ' · nessuna conferma dal telefono';
+  return t;
+}
+
+function PushReceipts({ sent }: { sent?: ServerSend[] }) {
   const [receipts, setReceipts] = useState<ReturnType<typeof parseReceipts>>([]);
   const since = useState(() => receiptLogSince())[0];
   useEffect(() => {
     void receivedPushes().then((r) => setReceipts(parseReceipts(r)));
   }, []);
-  const rows = useLiveQuery(async () => receiptRows(await db.events.toArray(), receipts, since), [receipts, since]);
+  const rows = useLiveQuery(async () => receiptRows(await db.events.toArray(), receipts, since, Date.now(), 5, sent), [receipts, since, sent]);
   if (!rows?.length) return null;
   return (
     <div className="mt-3 border-t border-line pt-2.5">
@@ -196,6 +205,7 @@ function PushReceipts() {
                 {t.text}
                 {r.error ? ` · errore: ${r.error}` : ''}
               </span>
+              {serverText(r.server) && <span className="block text-[11px] leading-snug text-ink-faint">{serverText(r.server)}</span>}
             </li>
           );
         })}

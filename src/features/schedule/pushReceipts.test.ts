@@ -41,4 +41,19 @@ describe('receiptRows', () => {
     expect(receiptRows(events, receipts, since, now)[0].error).toBe('boom');
     expect(parseReceipts('nope')).toEqual([]);
   });
+
+  it('stato del server: invii, conferma, nessun invio; senza database aggiornato niente', () => {
+    const sent = [
+      { event: '3', first: t('2026-12-16T21:00:10'), last: t('2026-12-16T21:07:10'), attempts: 3, acked: null },
+      { event: '2', first: t('2026-12-15T20:00:10'), last: t('2026-12-15T20:00:10'), attempts: 1, acked: t('2026-12-15T20:00:12') },
+    ];
+    const rows = receiptRows(events, [], since, now, 5, sent);
+    expect(rows.map((r) => [r.event.id, r.server?.attempts ?? r.server])).toEqual([
+      [3, 3],
+      [2, 1],
+      [1, null],
+    ]);
+    expect(receiptRows(events, [], since, now)[0]).not.toHaveProperty('server');
+  });
 });
+

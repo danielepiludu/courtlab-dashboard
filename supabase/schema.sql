@@ -168,7 +168,8 @@ grant execute on function public.sync_push(jsonb) to authenticated;
 -- Notifiche "Manda l'RPE" a fine allenamento (anche ad app chiusa)
 -- Il database controlla ogni 30 secondi gli allenamenti tecnici dell'orario (sincronizzati
 -- da Courtlab) e, appena uno finisce, chiede alla Edge Function "courtlab-push" di mandare
--- la notifica ai dispositivi attivati. Ogni allenamento viene notificato una volta sola.
+-- la notifica ai dispositivi attivati. Il telefono conferma di averla ricevuta: se la conferma
+-- non arriva, la notifica si rimanda (fino a 4 invii in 15 minuti), poi basta.
 -- ─────────────────────────────────────────────────────────────────────────────
 
 -- dispositivi attivati (uno per browser/telefono)
@@ -207,6 +208,10 @@ create table if not exists public.push_log (
   sent_at  timestamptz not null default now(),
   primary key (owner, event_id)
 );
+-- tentativi e conferma del telefono: se il telefono non conferma, la notifica si rimanda
+alter table public.push_log add column if not exists attempts int not null default 1;
+alter table public.push_log add column if not exists last_try timestamptz not null default now();
+alter table public.push_log add column if not exists acked_at timestamptz;
 alter table public.push_log enable row level security;
 revoke all on public.push_log from anon, authenticated;
 
@@ -237,9 +242,9 @@ begin
     values (old.endpoint, old.owner, old.tz, old.app_url, old.device)
     on conflict (endpoint) do update set gone_at = now();
     -- nessun altro dispositivo: la notifica appena tentata non è arrivata a nessuno,
-    -- si ritenta appena il telefono si ricollega (entro la mezz'ora dalla fine dell'allenamento)
+    -- si ricomincia appena il telefono si ricollega (entro 45 minuti dalla fine dell'allenamento)
     if not exists (select 1 from public.push_subscriptions where owner = old.owner) then
-      delete from public.push_log where owner = old.owner and sent_at > now() - interval '5 minutes';
+      delete from public.push_log where owner = old.owner and acked_at is null and last_try > now() - interval '5 minutes';
     end if;
   end if;
   return old;
@@ -262,7 +267,17 @@ exception when others then
 end;
 $$;
 
--- allenamenti con RPE finiti da meno di 30 minuti, non ancora gestiti né notificati
+-- quando rimandare una notifica non confermata dal telefono: dopo 3, 5 e 7 minuti (4 invii in tutto)
+create or replace function public.push_retry_due(p_attempts int, p_last_try timestamptz)
+returns boolean
+language sql
+stable
+as $$
+  select p_attempts < 4 and p_last_try <= now() - make_interval(mins => p_attempts * 2 + 1);
+$$;
+
+-- allenamenti con RPE finiti da meno di 45 minuti, non ancora gestiti, da notificare:
+-- mai notificati, oppure notificati ma non confermati dal telefono e da rimandare
 create or replace function public.push_pending()
 returns table (owner uuid, event_id text, grp text, start_hm text, end_hm text, venue text)
 language sql
@@ -283,8 +298,12 @@ as $$
   )
   select e.owner, e.id, coalesce(e.data->>'group', ''), coalesce(e.data->>'start', ''), coalesce(e.data->>'end', ''), nullif(e.data->>'venue', '')
   from ev e
-  where e.ends_at <= now() and e.ends_at > now() - interval '30 minutes'
-    and not exists (select 1 from public.push_log l where l.owner = e.owner and l.event_id = e.id);
+  where e.ends_at <= now() and e.ends_at > now() - interval '45 minutes'
+    and not exists (
+      select 1 from public.push_log l
+      where l.owner = e.owner and l.event_id = e.id
+        and (l.acked_at is not null or not public.push_retry_due(l.attempts, l.last_try))
+    );
 $$;
 
 -- li prende in carico (una volta sola, anche con chiamate contemporanee)
@@ -299,10 +318,11 @@ as $$
   with p as (
     select * from public.push_pending()
   ), ins as (
-    insert into public.push_log (owner, event_id)
+    insert into public.push_log as l (owner, event_id)
     select p.owner, p.event_id from p
-    on conflict do nothing
-    returning push_log.owner, push_log.event_id
+    on conflict (owner, event_id) do update set attempts = l.attempts + 1, last_try = now()
+      where l.acked_at is null and public.push_retry_due(l.attempts, l.last_try)
+    returning l.owner, l.event_id
   )
   select p.owner, p.event_id, p.grp, p.start_hm, p.end_hm, p.venue
   from p join ins on ins.owner = p.owner and ins.event_id = p.event_id;
@@ -366,6 +386,33 @@ begin
 end;
 $$;
 
+-- il telefono conferma di aver ricevuto la notifica (dal service worker, senza accesso):
+-- vale solo con l'indirizzo del telefono, che conoscono solo il telefono e il server
+create or replace function public.push_ack(p_endpoint text, p_event_id text)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_owner uuid;
+begin
+  if p_endpoint is null or p_event_id is null then
+    return false;
+  end if;
+  select owner into v_owner from public.push_subscriptions where endpoint = p_endpoint;
+  if not found then
+    select owner into v_owner from public.push_gone where endpoint = p_endpoint;
+  end if;
+  if v_owner is null then
+    return false;
+  end if;
+  update public.push_subscriptions set updated_at = now() where endpoint = p_endpoint;
+  update public.push_log set acked_at = coalesce(acked_at, now()) where owner = v_owner and event_id = p_event_id;
+  return found;
+end;
+$$;
+
 create or replace function public.push_unsubscribe(p_endpoint text)
 returns void
 language sql
@@ -396,7 +443,20 @@ begin
     'this_device', p_endpoint is not null and exists (select 1 from public.push_subscriptions where endpoint = p_endpoint and owner = auth.uid()),
     -- indirizzo di questo dispositivo rifiutato dal servizio di notifiche: va rifatto
     'this_device_gone', p_endpoint is not null and exists (select 1 from public.push_gone where endpoint = p_endpoint and owner = auth.uid()),
-    'v', 2
+    -- ultime notifiche: invii e conferma del telefono (ms dal 1970)
+    'sent', (select coalesce(jsonb_agg(jsonb_build_object(
+        'event', l.event_id,
+        'first', (extract(epoch from l.sent_at) * 1000)::bigint,
+        'last', (extract(epoch from l.last_try) * 1000)::bigint,
+        'attempts', l.attempts,
+        'acked', (extract(epoch from l.acked_at) * 1000)::bigint
+      ) order by l.sent_at desc), '[]'::jsonb)
+      from (select * from public.push_log where owner = auth.uid() and sent_at > now() - interval '10 days' order by sent_at desc limit 20) l),
+    -- allenamenti con RPE arrivati sul server (ieri e prossimi 14 giorni): l'app controlla che ci siano tutti
+    'events', (select coalesce(jsonb_agg(r.id), '[]'::jsonb) from public.sync_records r
+      where r.owner = auth.uid() and r.kind = 'events' and not r.deleted and r.data->>'rpe' = 'true'
+        and r.data->>'date' between to_char(now() - interval '1 day', 'YYYY-MM-DD') and to_char(now() + interval '14 days', 'YYYY-MM-DD')),
+    'v', 3
   );
 end;
 $$;
@@ -409,11 +469,14 @@ revoke all on function public.push_unsubscribe(text) from public;
 revoke all on function public.push_status(text) from public;
 revoke all on function public.push_resubscribe(text, text, text, text) from public;
 revoke all on function public.push_keep_gone() from public;
+revoke all on function public.push_ack(text, text) from public;
+revoke all on function public.push_retry_due(int, timestamptz) from public;
 grant execute on function public.push_claim() to service_role;
 grant execute on function public.push_subscribe(text, text, text, text, text, text) to authenticated;
 grant execute on function public.push_unsubscribe(text) to authenticated;
 grant execute on function public.push_status(text) to authenticated;
 grant execute on function public.push_resubscribe(text, text, text, text) to anon, authenticated;
+grant execute on function public.push_ack(text, text) to anon, authenticated;
 
 -- pianificatore: ogni 30 secondi, e chiama la funzione solo se c'è un allenamento appena finito
 do $do$

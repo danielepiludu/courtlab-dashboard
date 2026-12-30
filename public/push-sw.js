@@ -9,33 +9,75 @@ self.addEventListener('push', (event) => {
   }
   const scope = self.registration.scope;
   const title = d.title || 'Courtlab';
+  const tag = d.tag || 'courtlab';
   const opts = {
     body: d.body || '',
-    tag: d.tag || 'courtlab',
+    tag,
     renotify: true,
     timestamp: received,
     icon: new URL('icons/icon-192.png', scope).href,
     data: { url: new URL(d.url || '', scope).href },
   };
+  const eventId = /^rpe-/.test(tag) ? tag.slice(4) : '';
   event.waitUntil(
     (async () => {
-      let error = '';
-      try {
-        await self.registration.showNotification(title, opts);
-      } catch (e) {
-        // ritenta senza icona (immagine non raggiungibile)
-        error = String((e && e.message) || e);
-        try {
-          await self.registration.showNotification(title, { ...opts, icon: undefined });
-          error += ' (mostrata senza icona)';
-        } catch (e2) {
-          error += ' · ' + String((e2 && e2.message) || e2);
-        }
-      }
-      await logReceived({ at: received, tag: opts.tag, title, error }).catch(() => undefined);
+      // notifica rimandata dal server ma già sullo schermo (era arrivata, mancava solo la conferma): si aggiorna senza suonare di nuovo
+      const shown = await self.registration.getNotifications({ tag }).catch(() => []);
+      if (eventId && shown.length) opts.renotify = false;
+      const [error, acked] = await Promise.all([show(title, opts), eventId ? ack(eventId) : Promise.resolve(null)]);
+      await logReceived({ at: received, tag, title, error, acked }).catch(() => undefined);
     })(),
   );
 });
+
+async function show(title, opts) {
+  try {
+    await self.registration.showNotification(title, opts);
+    return '';
+  } catch (e) {
+    // ritenta senza icona (immagine non raggiungibile)
+    let error = String((e && e.message) || e);
+    try {
+      await self.registration.showNotification(title, { ...opts, icon: undefined });
+      error += ' (mostrata senza icona)';
+    } catch (e2) {
+      error += ' · ' + String((e2 && e2.message) || e2);
+    }
+    return error;
+  }
+}
+
+/*
+ * Conferma al server: notifica arrivata su questo telefono. Senza conferma il server la rimanda
+ * (dopo 3, 5 e 7 minuti). Dati del server dalla Cache Storage "courtlab-push", scritti dall'app.
+ */
+async function ack(eventId) {
+  try {
+    const res = await (await caches.open('courtlab-push')).match('courtlab-push-config');
+    if (!res) return false;
+    const cfg = await res.json();
+    const sub = await self.registration.pushManager.getSubscription().catch(() => null);
+    const endpoint = (sub && sub.endpoint) || cfg.endpoint;
+    if (!cfg.url || !cfg.key || !endpoint) return false;
+    for (let i = 0; i < 3; i++) {
+      try {
+        const r = await fetch(`${cfg.url}/rest/v1/rpc/push_ack`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', apikey: cfg.key },
+          body: JSON.stringify({ p_endpoint: endpoint, p_event_id: eventId }),
+        });
+        if (r.ok) return (await r.json()) === true;
+        if (r.status < 500) return false; // database non aggiornato o richiesta rifiutata: inutile ritentare
+      } catch (e) {
+        /* rete assente: si ritenta */
+      }
+      await new Promise((ok) => setTimeout(ok, 2500 * (i + 1)));
+    }
+  } catch (e) {
+    /* ignora */
+  }
+  return false;
+}
 
 /* Registro sul telefono delle notifiche ricevute (Cache Storage): l'app mostra se e quando sono arrivate. */
 const PUSH_LOG = 'courtlab-push-log';
