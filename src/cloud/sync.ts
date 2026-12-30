@@ -374,6 +374,24 @@ export function initSync() {
   void syncNow();
 }
 
+/**
+ * Rimanda al cloud alcuni elementi che il server non ha, anche se questo dispositivo li considera già inviati
+ * (es. allenamenti con l'RPE che mancano sul server: senza, la notifica non parte).
+ */
+export async function resendRecords(kind: SyncKind, ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  await syncNow(); // prima finisce quella in corso, così lo stato salvato non si sovrascrive
+  const state = await loadState();
+  if (!state) return;
+  for (const id of ids) {
+    delete state.hashes[kind]?.[id];
+    touched[`${kind}:${id}`] = Date.now();
+  }
+  await saveState(state);
+  saveTouched();
+  await syncNow();
+}
+
 /** Riprova dopo un rifiuto o un errore (pulsante "Sincronizza ora"). */
 export function retrySync() {
   declined = false;

@@ -155,11 +155,14 @@ Orario (o Impostazioni → Notifiche RPE) → *Come si configura* guida passo pa
 
 Il service worker carica `public/push-sw.js` (notifica e tocco → `?rpeEvent=<id>`).
 
-**Collegamento sempre attivo** (dalla v2.16, con `schema.sql` rieseguito):
-- All'avvio, al ritorno in primo piano e online l'app controlla il telefono (`ensurePush`): se ha perso l'iscrizione, se il server non lo conosce o se il servizio di notifiche ha rifiutato l'indirizzo, lo rifà e lo registra senza tocchi. La scelta resta salvata (`localStorage courtlab-push`): solo *Disattiva* la spegne.
-- Un indirizzo rifiutato (404/410) non si perde: la funzione lo toglie e il trigger `push_keep_gone` lo conserva in `push_gone` per 60 giorni. Se nessun altro dispositivo l'ha ricevuta, la notifica appena tentata si ritenta quando il telefono si ricollega (entro la mezz'ora dalla fine).
+**Collegamento sempre attivo** (dalla v2.16; conferma e invii ripetuti dalla v2.19, database versione 3: `schema.sql` rieseguito):
+- All'avvio, al ritorno in primo piano (al massimo ogni 2 minuti) e online l'app controlla il telefono (`ensurePush`) e lo registra di nuovo sul server, sempre: se il telefono ha cambiato indirizzo per le notifiche senza avvisare, il server ha subito quello giusto. Se ha perso l'iscrizione o il servizio di notifiche ha rifiutato l'indirizzo, la rifà senza tocchi. La scelta resta salvata (`localStorage courtlab-push`): solo *Disattiva* la spegne.
+- **Conferma dal telefono**: quando arriva la notifica, il service worker chiama `push_ack` (chiave pubblica + indirizzo del telefono come prova). Senza conferma il server la rimanda dopo 3, 5 e 7 minuti (al massimo 4 invii, entro 45 minuti dalla fine; `push_retry_due`). Lo stesso tag sostituisce la notifica precedente: non si accumulano.
+- **Allenamenti sul server**: `push_status` restituisce gli allenamenti con RPE che il server conosce; se ne manca uno dell'orario (sincronizzazione non riuscita) l'app lo rimanda da sola e, se non ci riesce, mostra un avviso in Home.
+- Impostazioni → Notifiche RPE → *Ultimi allenamenti su questo telefono*: per ogni allenamento se la notifica è arrivata sul telefono e cosa ha fatto il server (ora di invio, numero di invii, conferma).
+- Un indirizzo rifiutato (404/410) non si perde: la funzione lo toglie e il trigger `push_keep_gone` lo conserva in `push_gone` per 60 giorni. Se nessun altro dispositivo l'ha ricevuta, la notifica ricomincia quando il telefono si ricollega (entro 45 minuti dalla fine).
 - Se il telefono cambia indirizzo ad app chiusa, il service worker (`pushsubscriptionchange`) ne fa uno nuovo e lo comunica con `push_resubscribe` (il vecchio indirizzo fa da prova).
-- Se serve un tocco (permesso tolto, notifiche bloccate, database da aggiornare) compare un avviso in Home.
+- Se serve un tocco (permesso tolto, notifiche bloccate, database da aggiornare, allenamenti non sul server) compare un avviso in Home.
 - Codice: `src/features/schedule/` (`parse.ts` funzioni pure con test, `pdfExtract.ts`, `scheduleRepo.ts`). Dati nella tabella `events` (Dexie v7), inclusi in backup e sincronizzazione. **Dopo l'aggiornamento va rieseguito `supabase/schema.sql`**: d'ora in poi i nuovi tipi di dati non richiedono più di rieseguirlo; finché non lo si fa, il resto si sincronizza normalmente e gli impegni restano in attesa.
 
 ## Antropometria e test fisici
