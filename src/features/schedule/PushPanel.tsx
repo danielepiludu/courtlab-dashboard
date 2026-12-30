@@ -12,6 +12,10 @@ import { haptic } from '@/lib/haptics';
 import { cx } from '@/lib/cx';
 import { toast } from '@/store/feedback';
 import schemaSql from '../../../supabase/schema.sql?raw';
+import { sqlParts } from './sqlParts';
+
+// dal telefono un testo incollato si ferma a 20.000 caratteri: lo script si copia in parti
+const SQL_PARTS = sqlParts(schemaSql);
 import functionCode from '../../../supabase/functions/courtlab-push/index.ts?raw';
 
 type State =
@@ -215,7 +219,7 @@ function PushReceipts({ sent }: { sent?: ServerSend[] }) {
   );
 }
 
-function CopyButton({ text, label }: { text: string; label: string }) {
+function CopyButton({ text, label, doneLabel = 'Copiato' }: { text: string; label: string; doneLabel?: string }) {
   const [done, setDone] = useState(false);
   return (
     <Button
@@ -232,7 +236,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
         }
       }}
     >
-      {done ? 'Copiato' : label}
+      {done ? doneLabel : label}
     </Button>
   );
 }
@@ -259,12 +263,28 @@ export function PushSetupGuide({ open, onClose }: { open: boolean; onClose: () =
   return (
     <Sheet open={open} onClose={onClose} title="Configura le notifiche" subtitle="Una volta sola, su Supabase. Più comodo dal computer." footer={<Button variant="primary" size="lg" className="w-full" onClick={onClose}>Fatto, verifica</Button>}>
       <Step n={1} title="Aggiorna il database">
-        <p>
-          Apri <Link href={dash('sql/new')}>SQL Editor</Link>, incolla lo script e premi <b className="text-ink">Run</b>. Attiva da solo il controllo ogni 30 secondi.
-        </p>
-        <div className="mt-2">
-          <CopyButton text={schemaSql} label="Copia lo script SQL" />
-        </div>
+        {SQL_PARTS.length === 1 ? (
+          <>
+            <p>
+              Apri <Link href={dash('sql/new')}>SQL Editor</Link>, incolla lo script e premi <b className="text-ink">Run</b>. Attiva da solo il controllo ogni 30 secondi.
+            </p>
+            <div className="mt-2">
+              <CopyButton text={schemaSql} label="Copia lo script SQL" />
+            </div>
+          </>
+        ) : (
+          <>
+            <p>
+              Apri <Link href={dash('sql/new')}>SQL Editor</Link>. Lo script è in {SQL_PARTS.length} parti, in ordine: per ognuna cancella tutto nell'editor, incolla e premi <b className="text-ink">Run</b>. Attiva da solo il controllo ogni 30 secondi.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {SQL_PARTS.map((part, i) => (
+                <CopyButton key={i} text={part} label={`Copia parte ${i + 1} di ${SQL_PARTS.length}`} doneLabel={`Parte ${i + 1} copiata`} />
+              ))}
+            </div>
+          </>
+        )}
+        <p className="mt-2 text-[12px] text-ink-faint">Se compare «Potential issues detected» premi «Run without RLS» (o «Run this query»): lo script non cancella dati.</p>
         <p className="mt-2 text-[12px] text-ink-faint">Se in fondo compare «Attiva le estensioni pg_cron e pg_net»: Database → Extensions, attiva pg_cron e pg_net, poi premi di nuovo Run.</p>
       </Step>
       <Step n={2} title={`Crea la funzione "${PUSH_FUNCTION}"`}>

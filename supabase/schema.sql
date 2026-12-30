@@ -434,7 +434,8 @@ declare
   v_cron boolean := false;
 begin
   if to_regclass('cron.job') is not null then
-    execute 'select exists (select 1 from cron.job where jobname = ''courtlab-rpe-push'' and active)' into v_cron;
+    -- (si esegue solo se pg_cron è attivo)
+    v_cron := exists (select 1 from cron.job where jobname = 'courtlab-rpe-push' and active);
   end if;
   return jsonb_build_object(
     'function', exists (select 1 from public.push_config where vapid_public is not null and function_url is not null),
