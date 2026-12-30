@@ -123,7 +123,7 @@ Accedendo con lo stesso utente su più telefoni/tablet, squadre, giocatori, part
 Il servizio online è un progetto [Supabase](https://supabase.com) (piano gratuito). Configurazione, una volta sola:
 
 1. Crea un account su supabase.com e un nuovo progetto (regione consigliata: Frankfurt).
-2. **SQL Editor** → New query → incolla il contenuto di [`supabase/schema.sql`](supabase/schema.sql) → **Run**. Dopo ogni aggiornamento dello schema va rieseguito (è sicuro rieseguirlo: crea solo ciò che manca).
+2. **SQL Editor** → New query → incolla il contenuto di [`supabase/schema.sql`](supabase/schema.sql) → **Run**. Dopo ogni aggiornamento dello schema va rieseguito (è sicuro rieseguirlo: crea solo ciò che manca). Dal telefono un testo incollato si ferma a 20.000 caratteri: la guida in app (Notifiche RPE → *Come si configura*) copia lo script in parti da 15.000 al massimo, tagliate solo tra un comando e l'altro (`src/features/schedule/sqlParts.ts`), da eseguire in ordine. Se Supabase mostra «Potential issues detected», scegliere «Run without RLS».
 3. **Authentication → Users → Add user**: crea l'utente dello staff (email + password, "Auto confirm"). In **Authentication → Sign In / Providers** disattiva "Allow new users to sign up", così nessun altro può registrarsi.
 4. **Project Settings → API keys**: copia l'URL del progetto e la chiave **publishable** (o "anon public"). Vanno in `src/cloud/config.ts` (oppure come variabili `VITE_SUPABASE_URL` e `VITE_SUPABASE_KEY` in build). La chiave segreta / service_role non va mai nell'app.
 5. Nell'app: Impostazioni → **Courtlab Cloud** → accedi con l'utente dello staff.
