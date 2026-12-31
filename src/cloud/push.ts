@@ -225,6 +225,27 @@ export async function pushStatus(): Promise<PushStatus> {
   return rest<PushStatus>('rpc/push_status', { method: 'POST', body: JSON.stringify({ p_endpoint: sub?.endpoint ?? null }) });
 }
 
+/** Prova a schermo spento: il server manda la notifica tra qualche minuto (database v4). */
+export interface LockTest {
+  id: string;
+  /** quando il server la manda (ms) */
+  due: number;
+}
+const LOCK_TEST_KEY = 'courtlab-push-locktest';
+export async function scheduleLockTest(minutes = 2): Promise<LockTest> {
+  const t = await rest<LockTest>('rpc/push_test_later', { method: 'POST', body: JSON.stringify({ p_minutes: minutes }) });
+  localStorage.setItem(LOCK_TEST_KEY, JSON.stringify(t));
+  return t;
+}
+export function lastLockTest(): LockTest | null {
+  try {
+    const t = JSON.parse(localStorage.getItem(LOCK_TEST_KEY) ?? 'null') as LockTest | null;
+    return t && typeof t.id === 'string' && Number.isFinite(t.due) ? t : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Notifica di prova su tutti i dispositivi attivati. */
 export async function testPush(): Promise<{ devices: number; sent: number }> {
   const res = await fetch(fnUrl(), {

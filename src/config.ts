@@ -4,7 +4,7 @@
  */
 export const APP = {
   name: 'Courtlab',
-  version: '2.19.1',
+  version: '2.20.0',
   author: 'Daniele Piludu',
   credit: 'powered by Daniele Piludu',
 } as const;

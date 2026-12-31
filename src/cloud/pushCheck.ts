@@ -1,7 +1,7 @@
 import type { ScheduleEvent } from '@/db/types';
 
-/** Versione del database delle notifiche richiesta da questa app (3 = conferma del telefono e invii ripetuti). */
-export const PUSH_DB_VERSION = 3;
+/** Versione del database delle notifiche richiesta da questa app (3 = conferma del telefono e invii ripetuti, 4 = prova a schermo spento). */
+export const PUSH_DB_VERSION = 4;
 
 const endTime = (e: Pick<ScheduleEvent, 'date' | 'end'>) => new Date(`${e.date}T${e.end}:00`).getTime();
 const iso = (t: number) => {
