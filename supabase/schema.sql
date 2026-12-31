@@ -215,6 +215,17 @@ alter table public.push_log add column if not exists acked_at timestamptz;
 alter table public.push_log enable row level security;
 revoke all on public.push_log from anon, authenticated;
 
+-- prove "a schermo spento": notifica programmata dal server dopo qualche minuto
+create table if not exists public.push_tests (
+  owner  uuid not null references auth.users (id) on delete cascade,
+  id     text not null,
+  due_at timestamptz not null,
+  primary key (owner, id)
+);
+alter table public.push_tests enable row level security;
+revoke all on public.push_tests from anon, authenticated;
+grant select, insert, update, delete on public.push_tests to service_role;
+
 grant select, insert, update, delete on public.push_subscriptions, public.push_config, public.push_log to service_role;
 
 -- dispositivi che il servizio di notifiche ha rifiutato (indirizzo scaduto o cambiato dal telefono):
@@ -296,14 +307,50 @@ as $$
       and r.data->>'date' between to_char(now() - interval '2 days', 'YYYY-MM-DD') and to_char(now() + interval '2 days', 'YYYY-MM-DD')
       and exists (select 1 from public.push_subscriptions s where s.owner = r.owner)
   )
-  select e.owner, e.id, coalesce(e.data->>'group', ''), coalesce(e.data->>'start', ''), coalesce(e.data->>'end', ''), nullif(e.data->>'venue', '')
-  from ev e
-  where e.ends_at <= now() and e.ends_at > now() - interval '45 minutes'
+  , due as (
+    select e.owner, e.id, coalesce(e.data->>'group', '') as grp, coalesce(e.data->>'start', '') as start_hm,
+      coalesce(e.data->>'end', '') as end_hm, nullif(e.data->>'venue', '') as venue, e.ends_at
+    from ev e
+    union all
+    -- prove a schermo spento
+    select t.owner, t.id, 'PROVA a schermo spento', '',
+      to_char(t.due_at at time zone coalesce((select s.tz from public.push_subscriptions s where s.owner = t.owner order by s.updated_at desc limit 1), 'Europe/Rome'), 'HH24:MI'),
+      'prova, nessuna seduta', t.due_at
+    from public.push_tests t
+    where exists (select 1 from public.push_subscriptions s where s.owner = t.owner)
+  )
+  select d.owner, d.id, d.grp, d.start_hm, d.end_hm, d.venue
+  from due d
+  where d.ends_at <= now() and d.ends_at > now() - interval '45 minutes'
     and not exists (
       select 1 from public.push_log l
-      where l.owner = e.owner and l.event_id = e.id
+      where l.owner = d.owner and l.event_id = d.id
         and (l.acked_at is not null or not public.push_retry_due(l.attempts, l.last_try))
     );
+$$;
+
+-- prova a schermo spento (dall'app): il server manda la notifica tra p_minutes minuti
+create or replace function public.push_test_later(p_minutes int default 2)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  v_id text := 'test-' || (extract(epoch from now()) * 1000)::bigint;
+  v_due timestamptz := now() + make_interval(mins => greatest(1, least(coalesce(p_minutes, 2), 10)));
+begin
+  if auth.uid() is null then
+    raise exception 'Accesso richiesto';
+  end if;
+  if not exists (select 1 from public.push_subscriptions where owner = auth.uid()) then
+    raise exception 'Nessun dispositivo attivato';
+  end if;
+  delete from public.push_tests where owner = auth.uid() or due_at < now() - interval '1 day';
+  insert into public.push_tests (owner, id, due_at) values (auth.uid(), v_id, v_due);
+  return jsonb_build_object('id', v_id, 'due', (extract(epoch from v_due) * 1000)::bigint);
+end;
 $$;
 
 -- li prende in carico (una volta sola, anche con chiamate contemporanee)
@@ -457,7 +504,7 @@ begin
     'events', (select coalesce(jsonb_agg(r.id), '[]'::jsonb) from public.sync_records r
       where r.owner = auth.uid() and r.kind = 'events' and not r.deleted and r.data->>'rpe' = 'true'
         and r.data->>'date' between to_char(now() - interval '1 day', 'YYYY-MM-DD') and to_char(now() + interval '14 days', 'YYYY-MM-DD')),
-    'v', 3
+    'v', 4
   );
 end;
 $$;
@@ -472,12 +519,14 @@ revoke all on function public.push_resubscribe(text, text, text, text) from publ
 revoke all on function public.push_keep_gone() from public;
 revoke all on function public.push_ack(text, text) from public;
 revoke all on function public.push_retry_due(int, timestamptz) from public;
+revoke all on function public.push_test_later(int) from public;
 grant execute on function public.push_claim() to service_role;
 grant execute on function public.push_subscribe(text, text, text, text, text, text) to authenticated;
 grant execute on function public.push_unsubscribe(text) to authenticated;
 grant execute on function public.push_status(text) to authenticated;
 grant execute on function public.push_resubscribe(text, text, text, text) to anon, authenticated;
 grant execute on function public.push_ack(text, text) to anon, authenticated;
+grant execute on function public.push_test_later(int) to authenticated;
 
 -- pianificatore: ogni 30 secondi, e chiama la funzione solo se c'è un allenamento appena finito
 do $do$

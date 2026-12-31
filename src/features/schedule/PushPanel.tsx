@@ -13,6 +13,7 @@ import { cx } from '@/lib/cx';
 import { toast } from '@/store/feedback';
 import schemaSql from '../../../supabase/schema.sql?raw';
 import { sqlParts } from './sqlParts';
+import { LockTestCard } from './LockTestCard';
 
 // dal telefono un testo incollato si ferma a 20.000 caratteri: lo script si copia in parti
 const SQL_PARTS = sqlParts(schemaSql);
@@ -124,7 +125,7 @@ export function PushPanel({ compact }: { compact?: boolean }) {
           {(state.k === 'on' || state.k === 'off') && !(state.status.v && state.status.v >= PUSH_DB_VERSION) && (
             <span className="mt-1 flex gap-1.5 text-[12px] leading-snug text-warn">
               <TriangleAlert size={14} className="mt-px shrink-0" />
-              Aggiorna il database (passo 1 della guida): il telefono conferma ogni notifica e, se la conferma non arriva, il server la rimanda.
+              Aggiorna il database (passo 1 della guida): il telefono conferma ogni notifica, se non arriva il server la rimanda, e puoi provarla a schermo spento.
             </span>
           )}
         </span>
@@ -160,6 +161,7 @@ export function PushPanel({ compact }: { compact?: boolean }) {
           </Button>
         </div>
       )}
+      {state.k === 'on' && (state.status.v ?? 0) >= PUSH_DB_VERSION && <LockTestCard />}
       {state.k === 'on' && <PushReceipts sent={state.status.sent} />}
       <PushSetupGuide open={guide} onClose={() => (setGuide(false), void refresh())} />
     </div>
